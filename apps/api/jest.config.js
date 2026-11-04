@@ -11,6 +11,9 @@ module.exports = {
     '<rootDir>/test/**/*.e2e-spec.ts',
     '<rootDir>/src/**/*.spec.ts',
   ],
+  // Fija BETTER_AUTH_URL antes de que ConfigModule (dotenv) lea `.env` — ver
+  // el comentario en test/jest.setup.ts.
+  setupFiles: ['<rootDir>/test/jest.setup.ts'],
   // better-auth (y better-call, del que depende) se publican solo como ESM
   // (.mjs, sin build CJS) — Jest en modo CommonJS no puede requerirlos tal
   // cual ("Cannot use import statement outside a module"). transform agrega

@@ -7,6 +7,7 @@ const facturaEstadoSchema = z.enum([
   'extraída',
   'necesita_revisión',
   'fallida',
+  'varias_facturas',
 ]);
 
 /**
