@@ -406,8 +406,9 @@ export class FacturaRepository {
     };
   }
 
-  async obtenerItems(facturaId: string): Promise<ItemFactura[]> {
-    const filas = await this.prisma.itemFactura.findMany({ where: { facturaId } });
+  /** `usuarioId` explícito (tasks.md T012) — defensa en profundidad además de RLS, igual que el resto de los métodos de esta clase. */
+  async obtenerItems(facturaId: string, usuarioId: string): Promise<ItemFactura[]> {
+    const filas = await this.prisma.itemFactura.findMany({ where: { facturaId, factura: { usuarioId } } });
     return filas.map((fila) => ({
       id: fila.id,
       facturaId: fila.facturaId,
@@ -419,9 +420,10 @@ export class FacturaRepository {
     }));
   }
 
-  async obtenerCorrecciones(facturaId: string): Promise<CorreccionManual[]> {
+  /** `usuarioId` explícito (tasks.md T012) — defensa en profundidad además de RLS, igual que el resto de los métodos de esta clase. */
+  async obtenerCorrecciones(facturaId: string, usuarioId: string): Promise<CorreccionManual[]> {
     const filas = await this.prisma.correccionManual.findMany({
-      where: { facturaId },
+      where: { facturaId, factura: { usuarioId } },
       orderBy: { corregidoEn: 'asc' },
     });
     return filas.map((fila) => ({

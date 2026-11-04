@@ -165,19 +165,26 @@ T011, T022.
 1. **002-rediseno-visual-web** — El filtro "Estado: Varias" existe en el Listado (frontend) pero el DTO del backend (`filtrar-facturas.dto.ts`) nunca agregó `varias_facturas` a su enum de validación. **Corregido**: se agregó `'varias_facturas'` al enum (`filtrar-facturas.dto.ts`), con test propio (`filtrar-facturas.dto.spec.ts`) que fija los 6 valores válidos y rechaza uno inválido.
 2. **004/008 (reclasificado)** — `npx jest` en `apps/api` tenía 14/28 tests fallando en `eliminacion-cuenta.e2e-spec.ts` (200/409 esperado, 403 recibido). **No era un bug de producción**: la causa raíz es que `.env` local tiene `BETTER_AUTH_URL=https://...` (quedó así de probar la app empaquetada de specs/009 contra un túnel/dispositivo real), lo que hace que Better Auth marque la cookie de sesión `Secure` — correcto contra un dominio real, pero los e2e hablan con la app in-process sobre HTTP plano vía supertest, y un cliente nunca reenvía una cookie `Secure` sobre HTTP. Afectaba por igual a `aislamiento-cuentas.e2e-spec.ts` (006) y `notificaciones-seguridad.e2e-spec.ts` (007) — mismo síntoma, misma causa transversal, no algo propio de 008. **Corregido a nivel de harness** (no se tocó `.env`): `apps/api/test/jest.setup.ts` fija `BETTER_AUTH_URL=http://localhost:3000` (el default documentado para dev en `contracts/env-vars.md:20`) antes de que `ConfigModule` lea `.env` — dotenv nunca sobrescribe una var ya presente en `process.env`. Confirmado: **35/35 tests en verde** tras el fix, sin tocar ningún código de producción.
 
-### Discrepancias de trazabilidad (el checkbox no coincide con el código, pero el comportamiento funciona por otro camino)
+### ✅ Discrepancias de trazabilidad — todas cerradas (2026-11-04)
 
-- 001: T011 (auth Argon2 reemplazada por Better Auth — evolución legítima, checkbox obsoleto), T046 (test de integración prometido que nunca se escribió), T027 (desviación justificada y documentada en el adaptador Claude).
+3 eran huecos de código reales, cerrados con código + test:
+
+- **001 T046** — No existía test de integración para la regla difusa (`pg_trgm`, umbral, normalización). Agregado `test/duplicate-matching-regla-difusa.e2e-spec.ts` (5 casos: match exacto, normalización de tildes/mayúsculas, nombre disímil no matchea, total distinto no matchea, prioridad de CUFE exacto).
+- **004 T014** — El PDF no tenía columna "Moneda" independiente (solo embebida en "Monto"), a diferencia del Excel. Agregada como columna propia en `reporte-pdf.service.ts` (`construirFilasFacturas`, exportada para poder testearla), con test unitario en `reporte-pdf.service.spec.ts`.
+- **006 T012** — `obtenerItems`/`obtenerCorrecciones` en `factura.repository.ts` no llevaban `usuarioId` explícito. Agregado el parámetro + filtro por la relación `factura.usuarioId`, con test de aislamiento en `aislamiento-cuentas.e2e-spec.ts`.
+
+El resto (10) eran solo texto de `tasks.md` desactualizado, sin impacto en el comportamiento — se les agregó una nota inline en cada tarea con la implementación real:
+
+- 001: T011 (auth Argon2 reemplazada por Better Auth), T027 (desviación documentada en el adaptador Claude).
 - 002: T002 (fuentes via npm, no `.woff2` manuales), T006 (FAB mal atribuido a Captura.tsx), T009b (nombre de archivo desactualizado), T025/T026 (premisa "sin tests" ya no cierta).
-- 004: T014 (el PDF no tiene columna "Moneda" independiente como el Excel, solo como texto embebido).
-- 006: T012 (2 de ~10 métodos del repositorio no llevan `usuarioId` explícito — cubiertos hoy por el caller y por RLS, pero frágil).
 - 007: T019 (413 vs 400, precisión menor).
-- 008: T014 (método `listarArchivosDeUsuario` nunca se implementó, la purga lo resolvió distinto), T015 (ruta de archivo del script no coincide con la tarea).
+- 008: **T014 reclasificada** — no era un hueco real: `listarArchivosDeUsuario` nunca se implementó porque la purga (`purga-cuentas.service.ts`) resuelve el mismo problema mejor, leyendo las rutas directo de cada `Factura` en la base en vez de listar el filesystem. Implementar ese método ahora sería código sin ningún llamador. T015 (ruta de archivo del script no coincide con la tarea).
 
 ### Log
 
 - L2: Auditoría completa (9/9 features) terminada. 202 confirmadas, 14 discrepancias, 18 no verificables sobre 234 tareas marcadas `[X]`. Dos hallazgos son bugs activos (no solo documentación desactualizada): filtro "Varias" rechazado por el backend (002), y 14 tests e2e de borrado de cuenta devolviendo 403 en vez de 200/409 (008). El resto son discrepancias de trazabilidad — el comportamiento real funciona, pero el texto de la tarea ya no describe el código actual.
 - L3 (2026-11-03): Ambos hallazgos de L2 corregidos. (1) `varias_facturas` agregado al enum de `filtrar-facturas.dto.ts` + test. (2) El 403 de los e2e no era un bug de producción sino `.env` local apuntando a `https://` (quedó así de probar specs/009 contra un túnel) + Better Auth marcando la cookie `Secure` + supertest hablando por HTTP plano — mismo síntoma también rompía 006 y 007, no solo 008. Arreglado fijando `BETTER_AUTH_URL` en `test/jest.setup.ts` antes de que `ConfigModule` lea `.env`, sin tocar `.env`. 35/35 tests en verde.
+- L4 (2026-11-04): Las 13 discrepancias de trazabilidad (todas las de este documento, no solo las 2 de L2/L3) cerradas. 3 eran huecos de código reales (001 T046, 004 T014, 006 T012), cerrados con código + tests nuevos — 008 T014 se reclasificó de "hueco real" a "solo texto": implementar `listarArchivosDeUsuario` hoy sería código sin llamador, la purga ya resuelve lo mismo mejor. Las 10 restantes son notas inline agregadas a cada tarea en su `tasks.md` con la implementación real. Suite completo: 44/44 tests en verde, `tsc`/`eslint` limpios en `apps/api`.
 
 ## 008-borrado-cuenta
 

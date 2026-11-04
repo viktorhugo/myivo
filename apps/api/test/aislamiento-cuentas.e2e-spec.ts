@@ -244,4 +244,37 @@ describe('Aislamiento entre cuentas (specs/006-multi-usuario)', () => {
     expect(reporteA.body.totalCentavos).toBe(123_456);
     expect(reporteB.body.totalCentavos).toBe(987_654);
   });
+
+  it('Detalle: obtenerItems/obtenerCorrecciones no devuelven filas de una factura ajena (tasks.md 006 T012)', async () => {
+    const facturaDeA = await crearFactura(cuentaAId, {
+      comercioNombre: 'Con ítems y correcciones',
+      totalCentavos: 10_000,
+      fechaHoraCompra: new Date('2026-03-07'),
+      elegibilidadTributaria: true,
+    });
+    await aislarPorUsuario(txHost, cuentaAId, async () => {
+      await prisma.itemFactura.create({
+        data: { facturaId: facturaDeA, descripcion: 'Item de A', nivelConfianza: 1 },
+      });
+      await prisma.correccionManual.create({
+        data: { facturaId: facturaDeA, campo: 'comercioNombre', valorExtraidoOriginal: 'x', valorCorregido: 'y' },
+      });
+    });
+
+    // Mismo facturaId, usuarioId de la otra cuenta — no debe ver las filas aunque conociera el id.
+    const itemsComoB = await aislarPorUsuario(txHost, cuentaBId, () =>
+      facturaRepository.obtenerItems(facturaDeA, cuentaBId),
+    );
+    const correccionesComoB = await aislarPorUsuario(txHost, cuentaBId, () =>
+      facturaRepository.obtenerCorrecciones(facturaDeA, cuentaBId),
+    );
+    expect(itemsComoB).toEqual([]);
+    expect(correccionesComoB).toEqual([]);
+
+    // Con el usuarioId correcto, las filas sí aparecen — confirma que el filtro nuevo no rompió el camino normal.
+    const itemsComoA = await aislarPorUsuario(txHost, cuentaAId, () =>
+      facturaRepository.obtenerItems(facturaDeA, cuentaAId),
+    );
+    expect(itemsComoA).toHaveLength(1);
+  });
 });

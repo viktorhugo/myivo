@@ -52,7 +52,7 @@ description: "Task list for Captura y Registro Estructurado de Facturas"
 **⚠️ CRÍTICO**: ninguna historia de usuario se implementa hasta completar esta fase.
 
 - [X] T010 Inicializar Prisma en `apps/api/prisma/schema.prisma` conectado al servicio PostgreSQL de `docker-compose.yml` (primera migración de conexión, sin modelo de dominio todavía)
-- [X] T011 [P] Implementar autenticación de sesión de un solo usuario en `apps/api/src/modules/auth/` (login/logout, cookie firmada `httpOnly`+`secure`, hash Argon2) — FR-030, requisito transversal sin historia propia
+- [X] T011 [P] Implementar autenticación de sesión de un solo usuario en `apps/api/src/modules/auth/` (login/logout, cookie firmada `httpOnly`+`secure`, hash Argon2) — FR-030, requisito transversal sin historia propia. **Reemplazada por completo en specs/006-multi-usuario**: hoy `apps/api/src/modules/auth/auth.ts` usa Better Auth multi-cuenta, sin rastro de Argon2 — evolución legítima, este checkbox describe una implementación que ya no existe.
 - [X] T012 [P] Configurar middleware de manejo de errores y logging estructurado en `apps/api/src/main.ts`
 - [X] T013 Crear el puerto `InvoiceExtractor` en `packages/domain/src/ports/invoice-extractor.port.ts` (solo la interfaz, sin adaptador) — constitution Principio V
 - [X] T014 [P] Definir los tipos y transiciones permitidas de la máquina de estados en `packages/domain/src/state-machine/factura-estado.ts`, según la tabla de `data-model.md`
@@ -97,7 +97,7 @@ description: "Task list for Captura y Registro Estructurado de Facturas"
 
 - [X] T025 [P] [US2] Ampliar la entidad `Factura` con los campos de `data-model.md` (comercio, fecha/hora, moneda, montos, IVA por tarifa, medio de pago, adquiriente, CUFE, `confianzaCampos`) en `packages/domain/src/entities/factura.ts`
 - [X] T026 [US2] Migración Prisma: ampliar tabla `Factura` + crear tablas `ItemFactura`, `ExtraccionCruda` y `CorreccionManual` en `apps/api/prisma/schema.prisma`
-- [X] T027 [P] [US2] Adaptador `InvoiceExtractor` sobre Claude API (`claude-sonnet-5`, `output_config.format`) en `apps/api/src/modules/extraction/claude-invoice-extractor.adapter.ts` — research.md § 3
+- [X] T027 [P] [US2] Adaptador `InvoiceExtractor` sobre Claude API (`claude-sonnet-5`, `output_config.format`) en `apps/api/src/modules/extraction/claude-invoice-extractor.adapter.ts` — research.md § 3. **No usa `output_config.format`**: el propio adaptador (líneas 16-25) documenta por qué — con salida estructurada estricta el JSON se cortaba a mitad de un arreglo de 21 ítems en una prueba real, el schema va embebido como texto en el prompt en su lugar. Desviación deliberada, no una falla.
 - [X] T028 [P] [US2] Decodificador determinístico de CUFE/CUDE desde QR (nunca vía LLM) en `apps/api/src/modules/extraction/cufe-decoder.ts` — constitution Principio III, FR-007/FR-008
 - [X] T029 [US2] Schema Zod de validación de la salida del extractor antes de persistir en el dominio, en `packages/domain/src/ports/invoice-extractor.port.ts` — constitution Principio III
 - [X] T030 [P] [US2] Regla de dominio pura de cuadre monetario (`subtotal + IVA + propina ≠ total → necesita_revisión`), con test unitario, en `packages/domain/src/tax-rules/cuadre-monetario.ts` — constitution Principios II/VIII, FR-010

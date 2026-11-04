@@ -101,8 +101,8 @@ export class InvoicesController {
     }
 
     const [items, correcciones] = await Promise.all([
-      this.facturaRepository.obtenerItems(id),
-      this.facturaRepository.obtenerCorrecciones(id),
+      this.facturaRepository.obtenerItems(id, usuarioId),
+      this.facturaRepository.obtenerCorrecciones(id, usuarioId),
     ]);
 
     return { ...factura, items, correcciones };
