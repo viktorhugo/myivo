@@ -5,7 +5,7 @@
 #
 # Se copia /app completo (node_modules incluido) del stage de build al de
 # runtime en vez de podar dependencias de forma selectiva — pnpm resuelve
-# @myivo/domain y el cliente generado de Prisma (.prisma/client) con symlinks
+# @cufeo/domain y el cliente generado de Prisma (.prisma/client) con symlinks
 # internos no triviales de reconstruir a mano; copiar todo es más simple y
 # confiable para una app personal en un solo VPS, donde el tamaño de imagen no
 # es la restricción (research.md § 10 prioriza confiabilidad sobre tamaño).
@@ -32,13 +32,13 @@ COPY . .
 # El cliente de Prisma MUST generarse antes de compilar — apps/api importa
 # tipos de @prisma/client que no existen hasta este paso (mismo orden que ya
 # usa .github/workflows/ci.yml).
-RUN pnpm --filter @myivo/api prisma:generate
+RUN pnpm --filter @cufeo/api prisma:generate
 
-# `turbo run build --filter=@myivo/api` construye primero @myivo/domain
-# (dependsOn: ["^build"] en turbo.json) y luego apps/api — @myivo/domain
+# `turbo run build --filter=@cufeo/api` construye primero @cufeo/domain
+# (dependsOn: ["^build"] en turbo.json) y luego apps/api — @cufeo/domain
 # resuelve en runtime por su campo "main" (./dist/index.js), así que sin este
 # orden el import fallaría.
-RUN pnpm exec turbo run build --filter=@myivo/api
+RUN pnpm exec turbo run build --filter=@cufeo/api
 
 FROM node:22-bookworm-slim AS runtime
 # Mismo motivo que en el stage de build — el motor de consultas de Prisma

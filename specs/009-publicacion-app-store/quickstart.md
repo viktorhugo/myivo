@@ -17,7 +17,7 @@ pnpm --filter web add @capacitor/core @capacitor/camera
 pnpm --filter web add -D @capacitor/cli @capacitor/ios
 
 cd apps/web
-npx cap init                 # nombre de la app + app id (p. ej. com.myivo.app)
+npx cap init                 # nombre de la app + app id (p. ej. com.cufeo.app)
 pnpm build
 npx cap add ios
 npx cap sync ios

@@ -24,7 +24,7 @@ jobs:
       # apps/api importa tipos de @prisma/client generados en node_modules —
       # sin este paso, typecheck/lint fallan con tipos de Prisma ausentes o
       # desactualizados (no hay postinstall que lo haga automático).
-      - run: pnpm --filter @myivo/api prisma:generate
+      - run: pnpm --filter @cufeo/api prisma:generate
 
       - run: pnpm typecheck
       - run: pnpm lint
@@ -35,4 +35,4 @@ jobs:
       # necesita Postgres ya migrado (RLS incluido) y un RESEND_API_KEY real
       # para el correo de verificación en el signup — deliberadamente fuera
       # de este workflow por ahora, hasta wiring aparte con esos dos.
-      - run: pnpm exec turbo run test --filter=@myivo/domain
+      - run: pnpm exec turbo run test --filter=@cufeo/domain

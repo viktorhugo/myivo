@@ -112,7 +112,7 @@ Se añaden:
 
 ## 10. Estrategia de build de Docker
 
-**Decision**: `Dockerfile.api` y `Dockerfile.web`, ambos multi-stage sobre `node:22-bookworm-slim` (Debian/glibc), **no** `node:22-alpine`. La imagen de `apps/web` (`vite build` → `dist/`) no corre su propio servidor Node — su salida se copia al stage/imagen de Caddy en `/srv/web`, tal como ya lo documenta el comentario del `Caddyfile` actual (`root * /srv/web`). El build usa pnpm + Turborepo (`pnpm --filter @myivo/api build`, con `prisma generate` antes, igual que ya hace `.github/workflows/ci.yml`).
+**Decision**: `Dockerfile.api` y `Dockerfile.web`, ambos multi-stage sobre `node:22-bookworm-slim` (Debian/glibc), **no** `node:22-alpine`. La imagen de `apps/web` (`vite build` → `dist/`) no corre su propio servidor Node — su salida se copia al stage/imagen de Caddy en `/srv/web`, tal como ya lo documenta el comentario del `Caddyfile` actual (`root * /srv/web`). El build usa pnpm + Turborepo (`pnpm --filter @cufeo/api build`, con `prisma generate` antes, igual que ya hace `.github/workflows/ci.yml`).
 
 **Rationale**: `sharp`, `argon2` (dependencia de build ya declarada en `pnpm-workspace.yaml` → `onlyBuiltDependencies`) y el motor de Prisma son binarios nativos con mejor soporte prebuilt en glibc que en musl (Alpine) — evita compilación nativa a build-time en un VPS de 1-2 GB de RAM. Servir el SPA desde Caddy (que igual está corriendo para TLS) evita un proceso Node adicional solo para archivos estáticos.
 

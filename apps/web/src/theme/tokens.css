@@ -119,6 +119,13 @@
 html {
   background: var(--color-bg);
   color: var(--color-text);
+  /* Sin esto, WebKit en iOS puede "inflar" el tamaño de texto por su cuenta
+   * (Text Autosizing, pensado para sitios de escritorio vistos en mobile) —
+   * en pantallas con poco contenido (p. ej. el estado vacío de Listado) el
+   * título termina mucho más grande de lo que define su propio fontSize,
+   * desbordando el viewport. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -493,7 +500,9 @@ body {
      que el resto del contenido, incluso en pantallas anchas. */
   max-width: 430px;
   margin: 0 auto;
-  padding: 18px 20px 30px;
+  /* calc() en el padding inferior: sin esto, en un iPhone sin botón físico el
+     botón final de la hoja queda pegado al home indicator. */
+  padding: 18px 20px calc(30px + env(safe-area-inset-bottom));
   font-family: var(--font-body);
   color: var(--color-text);
   box-sizing: border-box;
@@ -684,29 +693,22 @@ body {
 
 /*
  * Estado vacío (Listado — biblioteca sin ninguna factura, sin filtros
- * activos). Industry centra todo el bloque; Nocturne lo alinea a la
- * izquierda — diferencia real del diseño de referencia, no una omisión.
+ * activos). Antes Nocturne lo alineaba a la izquierda (así era el diseño de
+ * referencia) — decisión del usuario (2026-10-31, probándolo en un iPhone
+ * real) de centrarlo igual que Industry: en una pantalla angosta, centrado
+ * se ve más prolijo que alineado a la izquierda para un bloque tan corto.
  */
 .estado-vacio {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 0 20px;
   /* Chrome bar (44px) + header de la pantalla (~51px) — centra el bloque en
      el espacio vertical real disponible, como hace el mockup dentro del alto
      fijo del phone frame. */
   min-height: calc(100dvh - 95px);
-}
-/* El diseño limita el ancho de línea con padding:40px/36px sobre el frame
-   completo (392px); la `<section>` de Listado ya aporta 20px, se suma el resto. */
-[data-theme='industry'] .estado-vacio {
-  align-items: center;
-  text-align: center;
-  padding: 0 20px;
-}
-[data-theme='nocturne'] .estado-vacio {
-  align-items: flex-start;
-  text-align: left;
-  padding: 0;
 }
 
 .estado-vacio-icono {
@@ -730,6 +732,12 @@ body {
 .estado-vacio-titulo {
   margin: 24px 0 0;
   font-size: 24px;
+  /* Hijo de un flex column (.estado-vacio): sin esto, min-width:auto por
+     defecto de Flexbox deja que el texto empuje más ancho que la pantalla
+     en vez de cortar — recién se nota en un viewport angosto de verdad
+     (iPhone), nunca apareció probando en desktop. */
+  min-width: 0;
+  max-width: 100%;
 }
 [data-theme='nocturne'] .estado-vacio-titulo {
   margin-top: 26px;
@@ -741,6 +749,8 @@ body {
   font-size: 14px;
   color: var(--color-text-muted);
   text-wrap: pretty;
+  min-width: 0;
+  max-width: 100%;
 }
 [data-theme='nocturne'] .estado-vacio-subtitulo {
   margin-top: 8px;
@@ -768,6 +778,8 @@ body {
 .estado-vacio-nota {
   margin: 12px 0 0;
   font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
   color: var(--color-text-muted-2);
 }
 

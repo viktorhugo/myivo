@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 export type TemaPreferencia = 'industry' | 'nocturne' | 'system';
 export type TemaResuelto = 'industry' | 'nocturne';
 
-const CLAVE_ALMACENAMIENTO = 'myivo-tema';
+const CLAVE_ALMACENAMIENTO = 'cufeo-tema';
 
 function leerPreferenciaGuardada(): TemaPreferencia {
   const valor = localStorage.getItem(CLAVE_ALMACENAMIENTO);

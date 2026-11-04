@@ -16,7 +16,7 @@ datos entre cuentas no negociable). Se siguen con RED antes de la implementació
 
 ## Phase 1: Setup
 
-- [X] T001 Agregar `eliminacionSolicitadaEn: DateTime?` y `eliminacionProgramadaPara: DateTime?` a `User` en `apps/api/prisma/schema.prisma`; correr `pnpm --filter @myivo/api prisma migrate dev` para generar la migración.
+- [X] T001 Agregar `eliminacionSolicitadaEn: DateTime?` y `eliminacionProgramadaPara: DateTime?` a `User` en `apps/api/prisma/schema.prisma`; correr `pnpm --filter @cufeo/api prisma migrate dev` para generar la migración.
 
 ---
 
@@ -98,8 +98,8 @@ datos entre cuentas no negociable). Se siguen con RED antes de la implementació
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [X] T019 [P] Correr `pnpm typecheck` y `pnpm lint` en todo el monorepo, confirmar limpios. Limpios en `@myivo/api`, `@myivo/web` y `@myivo/domain` — incluyó corregir un error de lint real en `GlobalExceptionFilter` (destructuring con bindings sin usar).
-- [X] T020 Validado por la suite automatizada (`pnpm --filter @myivo/api test`, 14/14 en verde, los 3 archivos `*.e2e-spec.ts` incluido el existente de aislamiento entre cuentas) — cubre exactamente los 3 escenarios de `quickstart.md` con aserciones programáticas. **No se corrió contra el `docker compose up` completo (api+web+caddy)** — mismo matiz que T046 de specs/007: Postgres real vía podman local, no el stack entero empaquetado. Sigue pendiente confirmar contra ese stack completo (o un VPS real) antes de publicar.
+- [X] T019 [P] Correr `pnpm typecheck` y `pnpm lint` en todo el monorepo, confirmar limpios. Limpios en `@cufeo/api`, `@cufeo/web` y `@cufeo/domain` — incluyó corregir un error de lint real en `GlobalExceptionFilter` (destructuring con bindings sin usar).
+- [X] T020 Validado por la suite automatizada (`pnpm --filter @cufeo/api test`, 14/14 en verde, los 3 archivos `*.e2e-spec.ts` incluido el existente de aislamiento entre cuentas) — cubre exactamente los 3 escenarios de `quickstart.md` con aserciones programáticas. **No se corrió contra el `docker compose up` completo (api+web+caddy)** — mismo matiz que T046 de specs/007: Postgres real vía podman local, no el stack entero empaquetado. Sigue pendiente confirmar contra ese stack completo (o un VPS real) antes de publicar.
 
 ---
 

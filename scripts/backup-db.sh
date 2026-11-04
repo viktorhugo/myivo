@@ -7,7 +7,7 @@
 # producción), igual que cualquier otra operación de ese compose.
 #
 # Cron sugerido (todos los días a las 3:00 a.m., hora del servidor):
-#   0 3 * * * cd /ruta/al/proyecto && ./scripts/backup-db.sh >> /var/log/myivo-backup.log 2>&1
+#   0 3 * * * cd /ruta/al/proyecto && ./scripts/backup-db.sh >> /var/log/cufeo-backup.log 2>&1
 #
 # Requiere en el .env de la raíz: MYIVO_BACKUP_ENCRYPTION_KEY (una llave de
 # `age`, ver .env.example) y MYIVO_BACKUP_REMOTE (un remoto de `rclone` ya
@@ -28,7 +28,7 @@ DIR_BACKUPS="${MYIVO_BACKUP_DIR:-$DIR_PROYECTO/backups}"
 DIAS_RETENCION="${MYIVO_BACKUP_RETENCION_DIAS:-14}"
 FECHA="$(date +%Y%m%d-%H%M%S)"
 ARCHIVO_ESTADO="$DIR_BACKUPS/ultimo-estado.json"
-ARCHIVO_FINAL="$DIR_BACKUPS/myivo-${FECHA}.tar.age"
+ARCHIVO_FINAL="$DIR_BACKUPS/cufeo-${FECHA}.tar.age"
 
 mkdir -p "$DIR_BACKUPS"
 
@@ -73,7 +73,7 @@ fi
 TMPDIR_BACKUP="$(mktemp -d)"
 
 # 1) Dump de la base de datos.
-docker compose exec -T postgres pg_dump -U "${POSTGRES_USER:-myivo}" "${POSTGRES_DB:-myivo}" | gzip >"$TMPDIR_BACKUP/db.sql.gz"
+docker compose exec -T postgres pg_dump -U "${POSTGRES_USER:-cufeo}" "${POSTGRES_DB:-cufeo}" | gzip >"$TMPDIR_BACKUP/db.sql.gz"
 if [ ! -s "$TMPDIR_BACKUP/db.sql.gz" ]; then
   MENSAJE_ERROR="el dump de la base de datos quedó vacío"
   echo "ERROR: $MENSAJE_ERROR — revisa que el contenedor postgres esté corriendo." >&2
@@ -115,6 +115,6 @@ echo "Backup guardado y subido: $ARCHIVO_FINAL ($(du -h "$ARCHIVO_FINAL" | cut -
 # Rotación — borra respaldos locales con más de $DIAS_RETENCION días. El
 # remoto tiene su propia política de retención, configurable en el
 # proveedor (fuera del alcance de este script).
-find "$DIR_BACKUPS" -name 'myivo-*.tar.age' -mtime "+${DIAS_RETENCION}" -delete
+find "$DIR_BACKUPS" -name 'cufeo-*.tar.age' -mtime "+${DIAS_RETENCION}" -delete
 
 escribir_estado "ok"

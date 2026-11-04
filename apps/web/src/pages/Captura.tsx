@@ -337,8 +337,17 @@ function FilaCaptura({
     return (
       <li className="fila-listado" style={{ ...botonFila, cursor: 'default' }}>
         {miniatura}
-        <span style={{ flex: 1, textAlign: 'left' }}>
-          <span style={{ display: 'block', fontSize: tamañoNombre, fontWeight: 500 }}>
+        <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+          <span
+            style={{
+              display: 'block',
+              fontSize: tamañoNombre,
+              fontWeight: 500,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
             {factura.comercioNombre ?? factura.id.slice(0, 8)}
           </span>
           <span style={{ display: 'block', fontSize: tamañoSubtitulo, color: colorSubtitulo }}>
@@ -362,8 +371,17 @@ function FilaCaptura({
     <li className="fila-listado">
       <button type="button" onClick={onAbrir} style={{ ...botonFila }}>
         {miniatura}
-        <span style={{ flex: 1, textAlign: 'left' }}>
-          <span style={{ display: 'block', fontSize: tamañoNombre, fontWeight: 500 }}>
+        <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+          <span
+            style={{
+              display: 'block',
+              fontSize: tamañoNombre,
+              fontWeight: 500,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
             {factura.comercioNombre ?? factura.id.slice(0, 8)}
           </span>
           <span style={{ display: 'block', fontSize: tamañoSubtitulo, color: colorSubtitulo }}>

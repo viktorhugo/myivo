@@ -15,7 +15,7 @@
 ## Phase 1: Setup
 
 - [X] T001 Agregar Capacitor a `apps/web`: `pnpm --filter web add @capacitor/core @capacitor/camera` y `pnpm --filter web add -D @capacitor/cli @capacitor/ios`.
-- [X] T002 Correr `npx cap init` dentro de `apps/web` (app id, p. ej. `com.myivo.app`, y nombre visible "Cufeo"); commitear el `apps/web/capacitor.config.ts` resultante. Depende de T001.
+- [X] T002 Correr `npx cap init` dentro de `apps/web` (app id, p. ej. `com.cufeo.app`, y nombre visible "Cufeo"); commitear el `apps/web/capacitor.config.ts` resultante. Depende de T001.
 - [X] T003 [P] Agregar una sección breve en `README.md` sobre la app iOS, enlazando a `specs/009-publicacion-app-store/quickstart.md` como fuente de autoridad del procedimiento (constitution § Guía de runtime: no duplicar el detalle).
 
 ---

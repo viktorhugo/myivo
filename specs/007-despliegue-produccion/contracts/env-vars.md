@@ -28,7 +28,7 @@ Sigue el mismo estilo que las variables ya existentes (`extractionProviderSchema
 | `CADDY_ACME_EMAIL` | email | *(ya existe)* | Caddy — contacto para el certificado TLS. |
 | `MYIVO_BACKUP_RETENCION_DIAS` | entero | `14` *(ya existe)* | FR-019 — sin cambio, se reutiliza. |
 | `MYIVO_BACKUP_ENCRYPTION_KEY` | string (llave `age`) | — (obligatoria para que el respaldo salga cifrado) | FR-018/FR-018a. **MUST** también guardarse manualmente en el gestor de contraseñas del usuario (paso del quickstart, no automatizable) — nunca vive solo aquí. |
-| `MYIVO_BACKUP_REMOTE` | string (remoto `rclone`, p. ej. `b2:myivo-backups/produccion`) | — (obligatoria) | FR-018 — destino externo del respaldo cifrado. |
+| `MYIVO_BACKUP_REMOTE` | string (remoto `rclone`, p. ej. `b2:cufeo-backups/produccion`) | — (obligatoria) | FR-018 — destino externo del respaldo cifrado. |
 
 `MYIVO_BACKUP_ENCRYPTION_KEY`/`MYIVO_BACKUP_REMOTE` sin valor: el script de respaldo MUST fallar de inmediato con un mensaje claro (mismo patrón que ya usa para un dump vacío), nunca completar "a medias" subiendo un archivo sin cifrar.
 

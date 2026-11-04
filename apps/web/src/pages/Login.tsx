@@ -2,9 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { authClient } from '../services/auth-client';
 import CampoContraseña from '../theme/CampoContraseña';
 import MarcasEsquina from '../theme/MarcasEsquina';
-import SelectorTema from '../theme/SelectorTema';
 import { obtenerIcono } from '../theme/iconos';
-import type { TemaPreferencia, TemaResuelto } from '../theme/useTheme';
+import type { TemaResuelto } from '../theme/useTheme';
 
 type Modo = 'iniciar-sesion' | 'crear-cuenta' | 'verifica-tu-correo' | 'verificar-2fa';
 
@@ -35,19 +34,20 @@ const estiloBotonProveedor = {
   gap: 10,
 } as const;
 
-/** Registro abierto + verificación de correo (FR-001/FR-002) — quien inicia sesión con éxito lo detecta authClient.useSession() en App.tsx, reactivamente, sin callback. */
-export default function Login({
-  tema,
-  preferencia,
-  onCambiarTema,
-}: {
-  tema: TemaResuelto;
-  preferencia: TemaPreferencia;
-  onCambiarTema: (preferencia: TemaPreferencia) => void;
-}) {
+/**
+ * Registro abierto + verificación de correo (FR-001/FR-002) — quien inicia sesión con éxito lo
+ * detecta authClient.useSession() en App.tsx, reactivamente, sin callback.
+ *
+ * Sin selector de tema acá a propósito: el tema ya se resuelve por prefers-color-scheme en el
+ * bootstrap de index.html antes de que React monte, así que forzarlo manualmente antes de
+ * loguearse es un caso borde que no justifica una distracción en la pantalla de acceso. Una vez
+ * adentro, el selector vive en la barra de chrome de App.tsx.
+ */
+export default function Login({ tema }: { tema: TemaResuelto }) {
   const [modo, setModo] = useState<Modo>('iniciar-sesion');
   const [correo, setCorreo] = useState('');
   const [contraseña, setContraseña] = useState('');
+  const [confirmarContraseña, setConfirmarContraseña] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,8 +62,8 @@ export default function Login({
       setError(null);
       setModo('verificar-2fa');
     }
-    window.addEventListener('myivo:requiere-totp', manejarRequiereTotp);
-    return () => window.removeEventListener('myivo:requiere-totp', manejarRequiereTotp);
+    window.addEventListener('cufeo:requiere-totp', manejarRequiereTotp);
+    return () => window.removeEventListener('cufeo:requiere-totp', manejarRequiereTotp);
   }, []);
 
   async function manejarSubmit(event: FormEvent) {
@@ -76,6 +76,10 @@ export default function Login({
       if (errorSesion) {
         setError(errorSesion.message ?? 'No se pudo iniciar sesión');
       }
+    } else if (contraseña !== confirmarContraseña) {
+      setError('Las contraseñas no coinciden');
+      setEnviando(false);
+      return;
     } else {
       // name es obligatorio para Better Auth pero esta app no lo muestra en
       // ninguna pantalla — un valor derivado del correo evita pedir un campo
@@ -129,19 +133,6 @@ export default function Login({
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', fontFamily: 'var(--font-body)' }}>
-      <div
-        style={{
-          height: 44,
-          flex: 'none',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'flex-end',
-          gap: 8,
-          padding: '0 20px',
-        }}
-      >
-        <SelectorTema preferencia={preferencia} onCambiar={onCambiarTema} />
-      </div>
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <div className="card" style={{ width: 280, padding: 24, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: sombraTarjeta }}>
           <MarcasEsquina />
@@ -240,6 +231,16 @@ export default function Login({
                 autoComplete={modo === 'iniciar-sesion' ? 'current-password' : 'new-password'}
                 {...(modo === 'crear-cuenta' ? { minLength: 8 } : {})}
               />
+              {modo === 'crear-cuenta' && (
+                <CampoContraseña
+                  tema={tema}
+                  etiqueta="Confirmar contraseña"
+                  valor={confirmarContraseña}
+                  onCambiar={setConfirmarContraseña}
+                  autoComplete="new-password"
+                  minLength={8}
+                />
+              )}
               {error && <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--color-estado-fallida-fg)' }}>{error}</p>}
               <button type="submit" className="btn-primary" disabled={enviando} style={{ padding: 10 }}>
                 {enviando
@@ -254,6 +255,9 @@ export default function Login({
                 type="button"
                 onClick={() => {
                   setError(null);
+                  setCorreo('');
+                  setContraseña('');
+                  setConfirmarContraseña('');
                   setModo(modo === 'iniciar-sesion' ? 'crear-cuenta' : 'iniciar-sesion');
                 }}
                 style={estiloEnlace}

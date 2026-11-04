@@ -42,7 +42,7 @@
 ## Qué NO probar acá
 
 - La decisión de proveedores sociales / Sign in with Apple — fuera de alcance de esta feature.
-- El refactor de `apps/web` consumiendo `@myivo/domain` — fuera de alcance de esta feature.
+- El refactor de `apps/web` consumiendo `@cufeo/domain` — fuera de alcance de esta feature.
 - Confirmar el cron real en un VPS de producción — igual que el backup de specs/007, queda
   pendiente de que exista un VPS real (ver `PENDIENTES.md`); este quickstart valida el mecanismo,
   no la infraestructura operativa real.

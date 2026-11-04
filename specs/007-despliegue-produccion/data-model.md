@@ -47,7 +47,7 @@ El índice GIN trgm se agrega como SQL crudo dentro de la migración generada po
 El spec lo describe como "un snapshot cifrado, con fecha y hora... con un resultado (exitoso/fallido) consultable por el usuario y una fecha de expiración según la política de retención."
 
 **Representación elegida**: archivos en disco, no una fila de Postgres.
-- El snapshot en sí: `backups/myivo-<timestamp>.tar.age` (o similar) en el VPS + su copia en el proveedor de almacenamiento externo — ya es "un archivo con fecha", no necesita una tabla para tener esas propiedades.
+- El snapshot en sí: `backups/cufeo-<timestamp>.tar.age` (o similar) en el VPS + su copia en el proveedor de almacenamiento externo — ya es "un archivo con fecha", no necesita una tabla para tener esas propiedades.
 - Retención: `find ... -mtime +N -delete` (patrón ya usado por `backup-db.sh`) — expira por sí solo, no requiere una consulta a BD para calcular expiración.
 - Resultado consultable: `backups/ultimo-estado.json` — `{ fecha: string, resultado: 'ok' | 'fallido', mensaje?: string }`, sobrescrito por cada corrida del script, leído por el endpoint de salud (contracts/health.md).
 

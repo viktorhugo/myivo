@@ -984,7 +984,7 @@ export default function Detalle({
                 <span style={{ color: tema === 'nocturne' ? 'var(--color-text-muted-2)' : 'rgba(29, 31, 32, 0.5)' }}>
                   {item.cantidad ?? '—'}
                 </span>
-                <span style={{ width: 70, textAlign: 'right', fontWeight: 500 }}>
+                <span style={{ flex: 'none', width: 70, textAlign: 'right', fontWeight: 500, whiteSpace: 'nowrap' }}>
                   {formatearCentavos(item.valorTotalCentavos, factura.moneda)}
                 </span>
                 <PuntoConfianza valor={item.nivelConfianza} />

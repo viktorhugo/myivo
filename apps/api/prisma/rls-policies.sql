@@ -5,19 +5,19 @@
 --
 -- CÓMO APLICAR (lo ejecuta el usuario, nunca el asistente — tasks.md T004/T005):
 -- 1. Primero la migración de schema de Prisma (crea Factura.usuarioId y las
---    tablas de Better Auth): `pnpm --filter @myivo/api exec prisma migrate dev
+--    tablas de Better Auth): `pnpm --filter @cufeo/api exec prisma migrate dev
 --    --name multi_usuario` — se aplica sola, T004.
 -- 2. Luego, para que ESTE archivo quede como una migración de Prisma más (no
 --    un script suelto: RLS es "no negociable" — constitution Principio VII
 --    v2.0.0 — y debe seguir la misma historia de migraciones que todo lo
 --    demás, para que `prisma migrate status`/`deploy`/`reset` la conozcan):
---    a) `pnpm --filter @myivo/api exec prisma migrate dev --create-only
+--    a) `pnpm --filter @cufeo/api exec prisma migrate dev --create-only
 --       --name rls_policies` — crea una carpeta vacía en prisma/migrations/
 --       (Prisma no puede generar este SQL solo, porque RLS no se declara en
 --       schema.prisma; `--create-only` no aplica nada todavía).
 --    b) Copiar el contenido de este archivo (todo lo de abajo) dentro del
 --       `migration.sql` recién generado en esa carpeta.
---    c) `pnpm --filter @myivo/api exec prisma migrate dev` — aplica esa
+--    c) `pnpm --filter @cufeo/api exec prisma migrate dev` — aplica esa
 --       migración ya completa.
 -- Este archivo (`prisma/rls-policies.sql`) es el origen editable del SQL —
 -- no lo ejecuta directamente ningún comando, solo se copia en el paso 2b.

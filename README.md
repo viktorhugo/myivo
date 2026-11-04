@@ -84,11 +84,11 @@ cp apps/api/.env.example apps/api/.env     # ver comentarios de cada variable en
 # Base de datos — una sola migración aplica todo (facturas, cuentas, y las
 # políticas de Row-Level Security, ya versionadas como migraciones normales)
 docker compose up -d postgres
-pnpm --filter @myivo/api prisma:migrate
+pnpm --filter @cufeo/api prisma:migrate
 
 pnpm build
-pnpm --filter @myivo/api dev    # API en :3000
-pnpm --filter @myivo/web dev    # SPA en :5173
+pnpm --filter @cufeo/api dev    # API en :3000
+pnpm --filter @cufeo/web dev    # SPA en :5173
 ```
 
 Regístrate desde la propia app (pantalla de login → "¿No tienes cuenta? Crear una") — no hay usuario ni contraseña preconfigurados.

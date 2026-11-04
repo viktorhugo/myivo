@@ -8,7 +8,7 @@
 #
 # Cron sugerido (todos los días a las 4:00 a.m., hora del servidor — después
 # del backup de las 3:00 a.m., para respaldar antes de purgar):
-#   0 4 * * * cd /ruta/al/proyecto && ./scripts/purgar-cuentas-eliminadas.sh >> /var/log/myivo-purga.log 2>&1
+#   0 4 * * * cd /ruta/al/proyecto && ./scripts/purgar-cuentas-eliminadas.sh >> /var/log/cufeo-purga.log 2>&1
 #
 # La lógica real vive en apps/api/src/modules/purga-cuentas/purga-cuentas.service.ts
 # (reutiliza FileStorageService/Prisma/aislarPorUsuario vía el contexto de
@@ -19,4 +19,4 @@ set -euo pipefail
 DIR_PROYECTO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR_PROYECTO"
 
-docker compose exec -T api pnpm --filter @myivo/api purgar:cuentas-eliminadas
+docker compose exec -T api pnpm --filter @cufeo/api purgar:cuentas-eliminadas

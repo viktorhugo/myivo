@@ -38,6 +38,24 @@ async function bootstrap(): Promise<void> {
   app.useGlobalFilters(new GlobalExceptionFilter());
 
   const auth = app.get<Auth>(AUTH);
+
+  // iOS descarta el header Origin real en requests de CapacitorHttp (ver
+  // auth-client.ts) — sin esto, origin-check.mjs de Better Auth rechaza con
+  // 403 "Missing or null Origin" cualquier acción autenticada desde el
+  // teléfono (signOut, 2FA, cambiar contraseña). No reemplaza la validación:
+  // isTrustedOrigin() más abajo sigue exigiendo que coincida con
+  // trustedOrigins, igual que con el Origin real de cualquier navegador — un
+  // sitio malicioso no puede falsificar este header desde el navegador de
+  // una víctima porque dispara preflight CORS, que enableCors() de arriba ya
+  // rechaza para cualquier origin que no sea capacitor://localhost.
+  const ORIGEN_NATIVO_PERMITIDO = 'capacitor://localhost';
+  app.getHttpAdapter().getInstance().use('/auth', (req: express.Request, _res: express.Response, next: express.NextFunction) => {
+    if (req.headers['x-cufeo-origin'] === ORIGEN_NATIVO_PERMITIDO) {
+      req.headers.origin = ORIGEN_NATIVO_PERMITIDO;
+    }
+    next();
+  });
+
   // Sin prefijo /api: el proxy de Vite (apps/web/vite.config.ts) ya lo quita
   // antes de reenviar al backend — igual que cualquier otro @Controller() de
   // este proyecto (p. ej. InvoicesController vive en /invoices, no

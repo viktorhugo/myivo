@@ -24,7 +24,7 @@ type Vista =
 export default function App() {
   const [vista, setVista] = useState<Vista>({ tipo: 'listado' });
   const enLinea = useEnLinea();
-  const { data: sesion, isPending: sesionPendiente } = authClient.useSession();
+  const { data: sesion, isPending: sesionPendiente, isRefetching: sesionRefetching } = authClient.useSession();
   const { preferencia, temaResuelto, setPreferencia } = useTheme();
 
   // specs/008-borrado-cuenta (US2): `undefined` = todavía sin consultar;
@@ -47,12 +47,19 @@ export default function App() {
     // sin que la identidad de la cuenta logueada cambie.
   }, [sesion?.user.id]);
 
-  if (sesionPendiente) {
+  // `isRefetching`, no solo `isPending`: better-auth marca `isPending: true` en
+  // CUALQUIER refetch mientras `data` siga en `null` (p. ej. el refetch que se
+  // dispara solo tras un signUp/signIn, sin importar que ya haya una sesión
+  // real) — sin excluir el refetch acá, cada signUp hacía que esto devolviera
+  // `null`, desmontando Login.tsx y perdiendo su estado (el "Verifica tu
+  // correo" nunca llegaba a mostrarse). `isPending` sin filtrar solo debe
+  // bloquear la primerísima carga, no cada mutación de auth subsiguiente.
+  if (sesionPendiente && !sesionRefetching) {
     // FR-007 (specs/009): sin conexión, la sesión queda "pendiente" para siempre —
     // sin esto, la primera apertura offline se queda en una pantalla en blanco.
     if (!enLinea) {
       return (
-        <main style={{ maxWidth: 430, margin: '0 auto', padding: '40vh 20px 0', textAlign: 'center' }}>
+        <main style={{ maxWidth: 430, margin: '0 auto', padding: '40dvh 20px 0', textAlign: 'center' }}>
           <p style={{ fontFamily: 'var(--font-body)', color: 'var(--color-text)' }}>
             Sin conexión a internet. Cufeo necesita conexión para iniciar — probá de nuevo cuando vuelvas a tener señal.
           </p>
@@ -63,7 +70,7 @@ export default function App() {
   }
 
   if (!sesion) {
-    return <Login tema={temaResuelto} preferencia={preferencia} onCambiarTema={setPreferencia} />;
+    return <Login tema={temaResuelto} />;
   }
 
   if (eliminacionProgramadaPara === undefined) {
@@ -91,13 +98,20 @@ export default function App() {
         style={{
           position: 'sticky',
           top: 0,
-          height: 44,
+          minHeight: 44,
           zIndex: 10,
           display: 'flex',
+          flexWrap: 'wrap',
           gap: 8,
           alignItems: 'center',
           justifyContent: 'flex-end',
-          padding: '0 20px',
+          // Sin esto, en un iPhone real (empaquetado con Capacitor, no en el
+          // navegador) esta barra queda debajo de la barra de estado del
+          // sistema (hora/señal/batería) — el WebView dibuja borde a borde
+          // por defecto. `env()` necesita `viewport-fit=cover` en el
+          // <meta viewport> de index.html para devolver un valor real en vez
+          // de 0 — ya está puesto ahí.
+          padding: 'calc(env(safe-area-inset-top) + 8px) 20px 8px',
           background: 'var(--color-bg)',
           boxSizing: 'border-box',
         }}
@@ -124,7 +138,14 @@ export default function App() {
         )}
         <button
           type="button"
-          onClick={() => authClient.signOut()}
+          onClick={async () => {
+            // Sin chequear `error`, un fallo (red, origin, lo que sea) no daba
+            // ninguna señal — quedaba indistinguible de "no hice nada".
+            const { error } = await authClient.signOut();
+            if (error) {
+              window.alert(error.message ?? 'No se pudo cerrar la sesión');
+            }
+          }}
           style={{
             fontFamily: 'var(--font-body)',
             fontSize: 12,

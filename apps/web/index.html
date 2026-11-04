@@ -2,11 +2,11 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Cufeo</title>
     <script>
       (function () {
-        var CLAVE = 'myivo-tema';
+        var CLAVE = 'cufeo-tema';
         var preferencia = localStorage.getItem(CLAVE) || 'system';
         var esOscuro = window.matchMedia('(prefers-color-scheme: dark)').matches;
         var resuelto = preferencia === 'system' ? (esOscuro ? 'nocturne' : 'industry') : preferencia;

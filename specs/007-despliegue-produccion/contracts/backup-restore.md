@@ -8,9 +8,9 @@ US5 se prueba end-to-end a través de estos dos scripts — este es su contrato 
 
 **Se agrega, en orden, dentro del mismo script**:
 
-1. Empaquetar las imágenes: `docker compose exec -T api tar -czf - -C "$IMAGE_STORAGE_PATH" .` (mismo patrón que el `pg_dump` ya existente — el mismo comando que ya usa la propia app para leer ese path) → `backups/myivo-<timestamp>-imagenes.tar.gz`.
-2. Combinar el dump de BD + el tar de imágenes en un único paquete: `backups/myivo-<timestamp>.tar`.
-3. Cifrar con `age` usando `MYIVO_BACKUP_ENCRYPTION_KEY` → `backups/myivo-<timestamp>.tar.age`. El `.tar` sin cifrar intermedio se borra de inmediato tras un cifrado exitoso — nunca queda un artefacto sin cifrar en disco más tiempo del necesario para producir el cifrado.
+1. Empaquetar las imágenes: `docker compose exec -T api tar -czf - -C "$IMAGE_STORAGE_PATH" .` (mismo patrón que el `pg_dump` ya existente — el mismo comando que ya usa la propia app para leer ese path) → `backups/cufeo-<timestamp>-imagenes.tar.gz`.
+2. Combinar el dump de BD + el tar de imágenes en un único paquete: `backups/cufeo-<timestamp>.tar`.
+3. Cifrar con `age` usando `MYIVO_BACKUP_ENCRYPTION_KEY` → `backups/cufeo-<timestamp>.tar.age`. El `.tar` sin cifrar intermedio se borra de inmediato tras un cifrado exitoso — nunca queda un artefacto sin cifrar en disco más tiempo del necesario para producir el cifrado.
 4. Subir con `rclone copy` a `MYIVO_BACKUP_REMOTE`.
 5. Escribir `backups/ultimo-estado.json`.
 

@@ -197,7 +197,7 @@ export default function Listado({
   return (
     <section style={{ padding: '16px 20px', fontFamily: 'var(--font-body)' }}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-        <h1 className="heading titulo-pantalla" style={{ margin: 0, fontSize: tema === 'nocturne' ? 21 : 26, flex: 1 }}>
+        <h1 className="heading titulo-pantalla" style={{ margin: 0, fontSize: tema === 'nocturne' ? 21 : 26, flex: 1, minWidth: 0 }}>
           Mis facturas
         </h1>
         {!bibliotecaVacia && (
@@ -397,7 +397,9 @@ export default function Listado({
           title="Capturar factura"
           style={{
             position: 'fixed',
-            bottom: 24,
+            // calc(): sin esto, en un iPhone sin botón físico el FAB queda pegado
+            // al home indicator — mismo criterio que la barra sticky de App.tsx.
+            bottom: 'calc(24px + env(safe-area-inset-bottom))',
             right: 24,
             borderRadius: 'var(--radius-fab)',
             width: 58,

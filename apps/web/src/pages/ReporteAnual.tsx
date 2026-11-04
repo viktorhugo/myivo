@@ -165,7 +165,7 @@ export default function ReporteAnual({
         <button type="button" onClick={onVolver} aria-label="Volver al listado" style={botonIcono}>
           <IconoVolver size={20} strokeWidth={grosorTrazo} />
         </button>
-        <h1 className="heading titulo-pantalla" style={{ margin: 0, fontSize: tema === 'nocturne' ? 21 : 24, flex: 1 }}>
+        <h1 className="heading titulo-pantalla" style={{ margin: 0, fontSize: tema === 'nocturne' ? 21 : 24, flex: 1, minWidth: 0 }}>
           Reporte anual
         </h1>
         <label
@@ -207,9 +207,12 @@ export default function ReporteAnual({
             <p
               className="heading"
               style={
+                // overflowWrap: un total en COP muy grande no tiene espacios donde
+                // envolver por default — sin esto, puede desbordar la tarjeta en un
+                // viewport angosto en vez de partirse.
                 tema === 'nocturne'
-                  ? { margin: '4px 0 0', fontSize: 36, lineHeight: 1.1, letterSpacing: '-0.02em' }
-                  : { margin: '4px 0 0', fontSize: 42, lineHeight: 1.05 }
+                  ? { margin: '4px 0 0', fontSize: 36, lineHeight: 1.1, letterSpacing: '-0.02em', overflowWrap: 'anywhere' }
+                  : { margin: '4px 0 0', fontSize: 42, lineHeight: 1.05, overflowWrap: 'anywhere' }
               }
             >
               {formatearCentavos(reporte.totalCentavos, 'COP')}

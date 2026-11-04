@@ -68,5 +68,9 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Cufeo necesita la cámara para fotografiar tus facturas y guardarlas como evidencia tributaria.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Cufeo puede guardar en tu galería una copia de las fotos de tus facturas.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Cufeo necesita acceder a tu galería para que puedas subir fotos de tus facturas ya tomadas.</string>
 </dict>
 </plist>

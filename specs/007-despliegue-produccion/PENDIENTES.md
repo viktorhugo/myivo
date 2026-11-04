@@ -15,7 +15,7 @@ El pipeline completo (empaquetar, cifrar con `age`, subir con `rclone`, escribir
 
 - [ ] **Crear una cuenta en un proveedor de almacenamiento de objetos** (p. ej. Backblaze B2) y correr `rclone config` para armar el remoto — lo necesito para `MYIVO_BACKUP_REMOTE`. No puedo crear cuentas de terceros por mi cuenta.
 - [ ] **Generar tu llave `age` real para producción** — el 2026-10-28 ya generaste una y la agregaste a tu `.env` local, pero dijiste que vas a generar otra distinta para cuando subas a prod (correcto: no conviene reusar la misma llave entre entornos). Pasos, para repetir las veces que haga falta:
-  1. En tu máquina (no en el servidor): `age-keygen -o llave-produccion-myivo.txt`.
+  1. En tu máquina (no en el servidor): `age-keygen -o llave-produccion-cufeo.txt`.
   2. El archivo que genera tiene dos líneas: un comentario con la public key, y la que importa — empieza con `AGE-SECRET-KEY-1...`.
   3. Copiá solo esa línea como valor de `MYIVO_BACKUP_ENCRYPTION_KEY` en el `.env` de la raíz del servidor de producción (yo no leo ni edito `.env`, eso lo hacés vos).
   4. Guardá el archivo completo en tu gestor de contraseñas (1Password, Bitwarden, etc.) — es la única copia fuera del servidor (FR-018a: nunca solo en la máquina que se respalda; si perdés el VPS, es la única forma de recuperar un backup viejo).
@@ -33,3 +33,7 @@ US7 (índices de escala) se probó con 5000 facturas sintéticas de prueba — d
 - [ ] Backup de imágenes — lo resuelve US5 de esta misma feature, ya no es un gap aparte.
 - [ ] Sentry / UptimeRobot / GitGuardian — pendiente de que crees esas cuentas.
 - [ ] Prueba de punta a punta de passkeys/2FA en la app real.
+- [ ] **Botón "Reenviar correo" en la pantalla "Verifica tu correo" (Login.tsx), con cooldown de 1 minuto** — encontrado probando el registro real (2026-10-30): hoy esa pantalla no ofrece ninguna forma de reenviar si el correo no llegó (fue a spam, Resend lo rechazó, etc.), solo "Ya verifiqué, ingresar". Ya está lo necesario para armarlo sin librerías nuevas:
+  - Cliente: Better Auth ya expone `authClient.sendVerificationEmail({ email, callbackURL })` — confirmado contra el código fuente instalado (`better-auth/dist/api/routes/email-verification.mjs`), no hay que construir nada desde cero.
+  - Cooldown servidor: agregar `'/send-verification-email': { window: 60, max: 1 }` a `rateLimit.customRules` en `apps/api/src/modules/auth/auth.ts` — mismo patrón ya usado ahí para `/sign-in/email` (línea ~100), sin librería nueva (el rate limiter de Better Auth ya está activo).
+  - UI: botón que llama a `sendVerificationEmail`, se deshabilita 60s tras cada click (mismo tiempo que el cooldown del servidor, para que el botón y el límite real digan lo mismo) — idealmente con una cuenta regresiva visible, no solo deshabilitado a ciegas.

@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth';
 import { createAuthMiddleware, isAPIError } from 'better-auth/api';
 import { prismaAdapter } from '@better-auth/prisma-adapter';
 import { passkey } from '@better-auth/passkey';
+import { bearer } from 'better-auth/plugins/bearer';
 import { twoFactor } from 'better-auth/plugins/two-factor';
 import { Resend } from 'resend';
 import type { PrismaClient } from '@prisma/client';
@@ -103,12 +104,25 @@ export function crearAuth(prisma: PrismaClient, env: EnvParaAuth) {
 
     advanced: {
       ipAddress: {
-        // Misma subred fija en docker-compose.yml (myivo_internal) — sin
+        // Misma subred fija en docker-compose.yml (cufeo_internal) — sin
         // esto, la resolución de IP real del cliente detrás de Caddy solo
         // funciona si X-Forwarded-For trae un único valor (comportamiento
         // por defecto de Caddy hoy, pero no garantizado si en el futuro se
         // agrega otro proxy delante, p. ej. un CDN).
         trustedProxies: ['172.28.0.0/16'],
+      },
+      // specs/009: la app empaquetada con Capacitor SIEMPRE es un cliente
+      // cross-origin (WebView en capacitor://localhost, API en un dominio
+      // real) — no es algo exclusivo de pruebas locales con túnel, va a
+      // pasar igual contra el VPS real. Sin `sameSite: 'none'` el default de
+      // Better Auth es `Lax` (verificado en cookies/index.mjs), que un
+      // navegador NUNCA manda de vuelta en un fetch() cross-origin — la
+      // sesión se crea bien en el servidor pero el cliente nunca la recibe.
+      // Seguro igual: Better Auth ya valida el Origin real por separado
+      // (api/middlewares/origin-check.mjs, trustedOrigins) — no depende de
+      // SameSite para la protección CSRF.
+      defaultCookieAttributes: {
+        sameSite: 'none',
       },
     },
 
@@ -162,6 +176,19 @@ export function crearAuth(prisma: PrismaClient, env: EnvParaAuth) {
       twoFactor({
         issuer: 'Cufeo',
       }),
+      // specs/009: WKWebView en iOS descarta la cookie de sesión aunque
+      // llegue perfecta (Secure; SameSite=None, confirmado con curl) — es
+      // Intelligent Tracking Prevention tratándola como "de terceros", algo
+      // propio de WebKit que CapacitorHttp no resuelve de forma confiable.
+      // El plugin bearer expone el token de sesión por el header
+      // `set-auth-token` (además de la cookie, que sigue sirviendo para
+      // web) para que el cliente nativo lo mande como `Authorization:
+      // Bearer` en cada request — evita depender de cookies por completo en
+      // ese flujo. No reemplaza ninguna validación existente: internamente
+      // el plugin traduce el header a la misma cookie de sesión antes de
+      // que el resto de Better Auth la procese, así que sigue pasando por
+      // la verificación de firma/expiración normal.
+      bearer(),
     ],
   });
 }

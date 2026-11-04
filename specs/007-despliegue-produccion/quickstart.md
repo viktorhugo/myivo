@@ -30,7 +30,7 @@ Esta sección es solo para la primera vez — si ya tenés el VPS, el dominio, y
    ```
 
    Pegá el contenido completo de ese `cat` en el campo que te pide DigitalOcean ("New SSH Key").
-7. Ponele un nombre al Droplet (p. ej. `myivo-produccion`) y creá.
+7. Ponele un nombre al Droplet (p. ej. `cufeo-produccion`) y creá.
 8. En un minuto o dos te va a mostrar una **dirección IP pública** (p. ej. `164.90.XX.XX`) — anotala, la vas a necesitar para el DNS.
 9. Conectate para confirmar que funciona:
 
@@ -56,7 +56,7 @@ Necesitás un dominio propio — Caddy (lo que da el HTTPS automático) no puede
 ### 0.3 Backblaze B2 — cuenta, bucket y credenciales
 
 1. Creá una cuenta gratis en [backblaze.com/cloud-storage](https://www.backblaze.com/cloud-storage) (no pide tarjeta para el tier gratis).
-2. En el panel, **Buckets → Create a Bucket**. Nombre único (p. ej. `myivo-backups-tu-nombre`), tipo **Private** (nunca público — son tus facturas cifradas).
+2. En el panel, **Buckets → Create a Bucket**. Nombre único (p. ej. `cufeo-backups-tu-nombre`), tipo **Private** (nunca público — son tus facturas cifradas).
 3. **Application Keys → Add a New Application Key**. Importante: NO uses la "master key" — generá una nueva, restringida a este bucket puntual. Ponele un nombre y confirmá.
 4. Te va a mostrar **keyID** y **applicationKey** — la `applicationKey` solo se muestra UNA vez, copiala ya a tu gestor de contraseñas. Estas dos van directo al paso siguiente (y después al `.env` del VPS) — nunca me las pegues a mí en el chat.
 5. Anotá también el **Endpoint** que te muestra el bucket (algo como `s3.us-west-002.backblazeb2.com`) — lo vas a necesitar si en algún momento configurás algo manualmente, aunque `rclone config` ya lo resuelve solo con el ID de cuenta.
@@ -85,7 +85,7 @@ Confirmá que funciona:
 rclone lsd b2prod:
 ```
 
-Debería listar tu bucket sin error. El valor de `MYIVO_BACKUP_REMOTE` en tu `.env` va a ser `b2prod:myivo-backups-tu-nombre/produccion` (el nombre de tu bucket real + una carpeta, p. ej. `produccion`).
+Debería listar tu bucket sin error. El valor de `MYIVO_BACKUP_REMOTE` en tu `.env` va a ser `b2prod:cufeo-backups-tu-nombre/produccion` (el nombre de tu bucket real + una carpeta, p. ej. `produccion`).
 
 Con esto ya tenés los 3 prerrequisitos resueltos — seguí con la llave `age` (PENDIENTES.md) y después con "## 1. Preparar la configuración" de acá abajo.
 
@@ -149,7 +149,7 @@ git clone <repo> && cd myivo
 cp .env.example .env                       # editar: mismas MYIVO_BACKUP_ENCRYPTION_KEY/MYIVO_BACKUP_REMOTE que en producción
 cp apps/api/.env.example apps/api/.env      # con los valores de ejemplo alcanza — restore.sh no los usa, pero docker-compose.yml exige que el archivo exista
 docker compose up -d postgres
-./scripts/restore.sh myivo-<timestamp>.tar.age
+./scripts/restore.sh cufeo-<timestamp>.tar.age
 ```
 
 **Verificación**: exit code `0`; el conteo de facturas restauradas que imprime el script coincide con el de origen; abrir un par de facturas al azar en la UI del entorno restaurado y confirmar que la imagen original carga igual que en producción (SC-005). Solo después de que este simulacro haya pasado una vez, FR-020 se considera cumplido — y recién ahí es razonable confiar en restaurar sobre producción real si el VPS original se pierde de verdad.
