@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import type { Env } from '../../config/env.schema';
 
@@ -26,6 +27,19 @@ export class FileStorageService {
 
     await writeFile(rutaAbsoluta, contenido, { flag: 'wx' });
 
+    return rutaAbsoluta;
+  }
+
+  /**
+   * Same never-overwrite guarantee as `guardarOriginal`, for an upload Multer
+   * already wrote to a temp file. Copy instead of rename: the temp dir may be
+   * on another filesystem than the storage volume.
+   */
+  async guardarOriginalDesdeArchivo(nombreOriginal: string, rutaTemporal: string): Promise<string> {
+    await mkdir(this.basePath, { recursive: true });
+    const extension = extname(nombreOriginal) || '.jpg';
+    const rutaAbsoluta = join(this.basePath, `${randomUUID()}${extension}`);
+    await copyFile(rutaTemporal, rutaAbsoluta, constants.COPYFILE_EXCL);
     return rutaAbsoluta;
   }
 

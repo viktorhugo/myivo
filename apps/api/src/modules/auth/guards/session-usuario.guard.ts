@@ -1,4 +1,11 @@
-import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Request } from 'express';
 import { AUTH, type Auth } from '../auth';
@@ -29,8 +36,9 @@ export class SessionUsuarioGuard implements CanActivate {
       headers: fromNodeHeaders(request.headers),
     });
 
+    // 401 (not 403) so clients can tell "log in again" apart from a blocked account.
     if (!sesion) {
-      return false;
+      throw new UnauthorizedException('Sesión inválida o expirada — iniciá sesión de nuevo.');
     }
 
     // specs/008-borrado-cuenta (D2): una cuenta con eliminación programada
@@ -39,7 +47,7 @@ export class SessionUsuarioGuard implements CanActivate {
     const usuario = sesion.user as typeof sesion.user & { eliminacionProgramadaPara?: Date | null };
     const tieneEliminacionProgramada = usuario.eliminacionProgramadaPara != null;
     if (tieneEliminacionProgramada && !RUTAS_PERMITIDAS_CON_ELIMINACION_PROGRAMADA.has(request.path)) {
-      return false;
+      throw new ForbiddenException('La cuenta tiene una eliminación programada.');
     }
 
     request.usuarioId = sesion.user.id;

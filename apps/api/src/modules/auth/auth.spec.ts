@@ -1,4 +1,4 @@
-import { asuntoCorreoEventoSeguridad } from './auth';
+import { REGLAS_RATE_LIMIT_AUTH, asuntoCorreoEventoSeguridad } from './auth';
 
 describe('asuntoCorreoEventoSeguridad (política de notificaciones, Fase 0 ítem 4)', () => {
   it.each([
@@ -19,5 +19,18 @@ describe('asuntoCorreoEventoSeguridad (política de notificaciones, Fase 0 ítem
     '/cuenta/eliminacion',
   ])('no manda correo para %s (no es un evento de la política)', (ruta) => {
     expect(asuntoCorreoEventoSeguridad(ruta)).toBeNull();
+  });
+});
+
+describe('REGLAS_RATE_LIMIT_AUTH', () => {
+  it.each(['/sign-in/email', '/sign-up/email', '/send-verification-email', '/two-factor/verify-*', '/change-password'])(
+    'limits %s',
+    (ruta) => {
+      expect(REGLAS_RATE_LIMIT_AUTH).toHaveProperty([ruta]);
+    },
+  );
+
+  it('allows one verification email per minute', () => {
+    expect(REGLAS_RATE_LIMIT_AUTH['/send-verification-email']).toEqual({ window: 60, max: 1 });
   });
 });

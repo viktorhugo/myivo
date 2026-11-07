@@ -80,10 +80,9 @@ describe('Borrado de cuenta con purga diferida (specs/008-borrado-cuenta)', () =
       const esperado = Date.now() + 30 * 24 * 60 * 60 * 1000;
       expect(Math.abs(programadaPara.getTime() - esperado)).toBeLessThan(60_000); // tolerancia de 1 minuto
 
-      // La misma sesión que pidió el borrado queda sin acceso de inmediato
-      // (403: mismo comportamiento ya establecido de SessionUsuarioGuard
-      // cuando canActivate devuelve false, no 401 — default de NestJS).
-      await agente.get('/invoices').expect(403);
+      // La misma sesión que pidió el borrado queda sin acceso de inmediato:
+      // sus sesiones se revocaron, así que el guard responde 401 (sin sesión).
+      await agente.get('/invoices').expect(401);
     });
 
     it('POST /cuenta/eliminacion con un correo de confirmación incorrecto no cambia nada', async () => {

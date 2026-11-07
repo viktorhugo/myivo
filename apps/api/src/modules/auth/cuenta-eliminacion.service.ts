@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { InjectTransaction } from '@nestjs-cls/transactional';
 import type { PrismaClient } from '@prisma/client';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
@@ -19,6 +19,8 @@ const VENTANA_DE_GRACIA_EN_DIAS = 30;
  */
 @Injectable()
 export class CuentaEliminacionService {
+  private readonly logger = new Logger(CuentaEliminacionService.name);
+
   constructor(
     @InjectTransaction() private readonly prisma: PrismaClient,
     private readonly notificaciones: NotificacionesService,
@@ -93,11 +95,16 @@ export class CuentaEliminacionService {
     }
 
     await this.prisma.user.update({ where: { id: usuarioId }, data: { eliminacionProgramadaPara: null } });
-    await this.notificaciones.enviarCorreo(
-      usuario.email,
-      'Cancelaste la eliminación de tu cuenta — Cufeo',
-      '<p>Tu cuenta de Cufeo ya no tiene ninguna eliminación programada — seguís con acceso normal.</p>',
-    );
+    // Unlike `solicitar`, a lost confirmation must not undo the cancellation.
+    try {
+      await this.notificaciones.enviarCorreo(
+        usuario.email,
+        'Cancelaste la eliminación de tu cuenta — Cufeo',
+        '<p>Tu cuenta de Cufeo ya no tiene ninguna eliminación programada — seguís con acceso normal.</p>',
+      );
+    } catch (error) {
+      this.logger.error({ evento: 'aviso_cancelacion_no_enviado', usuarioId, causa: String(error) });
+    }
     return { eliminacionProgramadaPara: null };
   }
 }

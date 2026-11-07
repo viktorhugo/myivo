@@ -15,6 +15,8 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
+import { ThrottlerGuard } from '@nestjs/throttler';
+import { unlink } from 'node:fs/promises';
 import type { CorreccionManual, Factura, ItemFactura, MarcaPosibleDuplicado } from '@cufeo/domain';
 import type { Response } from 'express';
 import { mimeTypeDeArchivo } from '../../common/mime';
@@ -56,6 +58,7 @@ export class InvoicesController {
    * — un fallo de extracción posterior nunca afecta esta respuesta.
    */
   @Post()
+  @UseGuards(ThrottlerGuard)
   @UseInterceptors(FilesInterceptor('files'))
   async subir(
     @UploadedFiles() files: Express.Multer.File[],
@@ -65,20 +68,25 @@ export class InvoicesController {
       throw new BadRequestException('Debes adjuntar al menos un archivo');
     }
 
-    const facturas: Factura[] = [];
-    for (const file of files) {
-      const ruta = await this.fileStorage.guardarOriginal(file.originalname, file.buffer);
-      const factura = await this.facturaRepository.crear(ruta, usuarioId);
-      facturas.push(factura);
+    try {
+      const facturas: Factura[] = [];
+      for (const file of files) {
+        const ruta = await this.fileStorage.guardarOriginalDesdeArchivo(file.originalname, file.path);
+        const factura = await this.facturaRepository.crear(ruta, usuarioId);
+        facturas.push(factura);
 
-      this.extractionProcessor.procesar(factura.id, usuarioId).catch((error: unknown) => {
-        this.logger.error(
-          `Despacho de extracción falló para factura ${factura.id}`,
-          error instanceof Error ? error.stack : String(error),
-        );
-      });
+        this.extractionProcessor.procesar(factura.id, usuarioId).catch((error: unknown) => {
+          this.logger.error(
+            `Despacho de extracción falló para factura ${factura.id}`,
+            error instanceof Error ? error.stack : String(error),
+          );
+        });
+      }
+      return facturas;
+    } finally {
+      // Multer's temp copies are never the stored original; drop them even on failure.
+      await Promise.all(files.map((file) => unlink(file.path).catch(() => undefined)));
     }
-    return facturas;
   }
 
   /**
@@ -199,6 +207,7 @@ export class InvoicesController {
    * solo el resultado final.
    */
   @Post(':id/reprocess')
+  @UseGuards(ThrottlerGuard)
   async reprocesar(@Param('id') id: string, @UsuarioId() usuarioId: string): Promise<Factura> {
     const factura = await this.facturaRepository.obtenerPorId(id, usuarioId);
     if (!factura) {

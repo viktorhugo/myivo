@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../../config/env.schema';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ENVIADOR_CORREO, type EnviadorCorreo } from '../notificaciones/enviador-correo';
 import { AUTH, crearAuth } from './auth';
 import { CuentaController } from './cuenta.controller';
 import { CuentaEliminacionController } from './cuenta-eliminacion.controller';
@@ -18,15 +19,19 @@ import { UsuarioService } from './usuario.service';
   providers: [
     {
       provide: AUTH,
-      useFactory: (prisma: PrismaService, configService: ConfigService<Env, true>) =>
-        crearAuth(prisma, {
-          RESEND_API_KEY: configService.get('RESEND_API_KEY', { infer: true }),
-          BETTER_AUTH_SECRET: configService.get('BETTER_AUTH_SECRET', { infer: true }),
-          BETTER_AUTH_URL: configService.get('BETTER_AUTH_URL', { infer: true }),
-          EMAIL_FROM: configService.get('EMAIL_FROM', { infer: true }),
-          WEB_ORIGIN: configService.get('WEB_ORIGIN', { infer: true }),
-        }),
-      inject: [PrismaService, ConfigService],
+      useFactory: (prisma: PrismaService, configService: ConfigService<Env, true>, enviador: EnviadorCorreo) =>
+        crearAuth(
+          prisma,
+          {
+            RESEND_API_KEY: configService.get('RESEND_API_KEY', { infer: true }),
+            BETTER_AUTH_SECRET: configService.get('BETTER_AUTH_SECRET', { infer: true }),
+            BETTER_AUTH_URL: configService.get('BETTER_AUTH_URL', { infer: true }),
+            EMAIL_FROM: configService.get('EMAIL_FROM', { infer: true }),
+            WEB_ORIGIN: configService.get('WEB_ORIGIN', { infer: true }),
+          },
+          enviador,
+        ),
+      inject: [PrismaService, ConfigService, ENVIADOR_CORREO],
     },
     SessionUsuarioGuard,
     UsuarioService,

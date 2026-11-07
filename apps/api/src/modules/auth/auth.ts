@@ -4,9 +4,10 @@ import { prismaAdapter } from '@better-auth/prisma-adapter';
 import { passkey } from '@better-auth/passkey';
 import { bearer } from 'better-auth/plugins/bearer';
 import { twoFactor } from 'better-auth/plugins/two-factor';
-import { Resend } from 'resend';
+import { Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { Env } from '../../config/env.schema';
+import { crearEnviadorCorreo, type EnviadorCorreo } from '../notificaciones/enviador-correo';
 
 /** Token de inyección — `betterAuth(...)` no es una clase, no se puede inyectar por tipo. */
 export const AUTH = Symbol('AUTH');
@@ -41,14 +42,38 @@ export function asuntoCorreoEventoSeguridad(ruta: string): string | null {
 }
 
 /** Solo lo que crearAuth necesita — un `Env` completo lo satisface, pero también permite reusarlo fuera de Nest (scripts/migrar-datos-existentes.ts) sin construir un ConfigService. */
-export type EnvParaAuth = Pick<Env, 'RESEND_API_KEY' | 'BETTER_AUTH_SECRET' | 'BETTER_AUTH_URL' | 'EMAIL_FROM' | 'WEB_ORIGIN'>;
+export type EnvParaAuth = Pick<Env, 'RESEND_API_KEY' | 'BETTER_AUTH_SECRET' | 'BETTER_AUTH_URL' | 'EMAIL_FROM' | 'WEB_ORIGIN'> &
+  Partial<Pick<Env, 'EMAIL_TRANSPORTE'>>;
+
+/**
+ * Better Auth only enforces these when its rate limiter is enabled (production
+ * by default). The two-factor plugin already allows 3 per 10s on every
+ * /two-factor/* route; the verify rule tightens the code-guessing paths.
+ */
+export const REGLAS_RATE_LIMIT_AUTH = {
+  // 5 intentos / 15 min: tolera a alguien que se equivoca de contraseña en el
+  // celular sin dejar de frenar fuerza bruta sostenida (specs/007 research § 3).
+  '/sign-in/email': { window: 900, max: 5 },
+  '/sign-up/email': { window: 3600, max: 5 },
+  '/send-verification-email': { window: 60, max: 1 },
+  '/two-factor/verify-*': { window: 300, max: 5 },
+  '/change-password': { window: 900, max: 5 },
+} as const;
+
+const logger = new Logger('Auth');
 
 // specs/006-multi-usuario/research.md § 1 (Better Auth) y § 2 (Resend). El
 // registro con correo/contraseña exige verificar el correo antes de poder
 // iniciar sesión (FR-002, spec.md Clarifications) — sin eso, cualquiera
 // podría registrarse con un correo ajeno y usar la cuenta igual.
-export function crearAuth(prisma: PrismaClient, env: EnvParaAuth) {
-  const resend = new Resend(env.RESEND_API_KEY);
+export function crearAuth(prisma: PrismaClient, env: EnvParaAuth, enviador?: EnviadorCorreo) {
+  const enviadorCorreo =
+    enviador ??
+    crearEnviadorCorreo({
+      EMAIL_TRANSPORTE: env.EMAIL_TRANSPORTE ?? 'resend',
+      RESEND_API_KEY: env.RESEND_API_KEY,
+      EMAIL_FROM: env.EMAIL_FROM,
+    });
 
   return betterAuth({
     database: prismaAdapter(prisma, { provider: 'postgresql' }),
@@ -78,28 +103,24 @@ export function crearAuth(prisma: PrismaClient, env: EnvParaAuth) {
         if (!asunto) return;
         const correoDestino = ctx.context.session?.user.email;
         if (!correoDestino) return;
-        await resend.emails.send({
-          from: env.EMAIL_FROM,
-          to: correoDestino,
-          subject: asunto,
-          html: `<p>${asunto.replace(' — Cufeo', '')}.</p><p>Si no fuiste vos, revisá la seguridad de tu cuenta de inmediato (cambiá tu contraseña y cerrá el resto de tus sesiones).</p>`,
-        });
+        // The account change already happened; a failed notice must not turn it into an error response.
+        try {
+          await enviadorCorreo.enviar({
+            destino: correoDestino,
+            asunto,
+            html: `<p>${asunto.replace(' — Cufeo', '')}.</p><p>Si no fuiste vos, revisá la seguridad de tu cuenta de inmediato (cambiá tu contraseña y cerrá el resto de tus sesiones).</p>`,
+          });
+        } catch (error) {
+          logger.error({ evento: 'aviso_seguridad_no_enviado', ruta: ctx.path, causa: String(error) });
+        }
       }),
     },
 
     // El rate limiter de Better Auth ya viene activo en producción por
     // defecto (`enabled: options.rateLimit?.enabled ?? isProduction`,
-    // create-context.mjs) y ya trae una regla especial para /sign-in* (10s/3
-    // intentos, api/rate-limiter/index.mjs) — FR-008 no necesita una
-    // librería nueva. Se ajusta /sign-in/email al valor sugerido en las
-    // Assumptions del spec (5 intentos / 15 min): más tolerante a un usuario
-    // real que se equivoca de contraseña en el celular, sin dejar de
-    // bloquear fuerza bruta sostenida (specs/007-despliegue-produccion/
-    // research.md § 3).
+    // create-context.mjs) — FR-008 no necesita una librería nueva.
     rateLimit: {
-      customRules: {
-        '/sign-in/email': { window: 900, max: 5 },
-      },
+      customRules: REGLAS_RATE_LIMIT_AUTH,
     },
 
     advanced: {
@@ -111,19 +132,9 @@ export function crearAuth(prisma: PrismaClient, env: EnvParaAuth) {
         // agrega otro proxy delante, p. ej. un CDN).
         trustedProxies: ['172.28.0.0/16'],
       },
-      // specs/009: la app empaquetada con Capacitor SIEMPRE es un cliente
-      // cross-origin (WebView en capacitor://localhost, API en un dominio
-      // real) — no es algo exclusivo de pruebas locales con túnel, va a
-      // pasar igual contra el VPS real. Sin `sameSite: 'none'` el default de
-      // Better Auth es `Lax` (verificado en cookies/index.mjs), que un
-      // navegador NUNCA manda de vuelta en un fetch() cross-origin — la
-      // sesión se crea bien en el servidor pero el cliente nunca la recibe.
-      // Seguro igual: Better Auth ya valida el Origin real por separado
-      // (api/middlewares/origin-check.mjs, trustedOrigins) — no depende de
-      // SameSite para la protección CSRF.
-      defaultCookieAttributes: {
-        sameSite: 'none',
-      },
+      // Session cookie stays at Better Auth's default SameSite=Lax: the native
+      // app authenticates with the bearer plugin, so `None` would only expose
+      // the Nest routes (which have no origin check) to cross-site requests.
     },
 
     emailAndPassword: {
@@ -135,10 +146,10 @@ export function crearAuth(prisma: PrismaClient, env: EnvParaAuth) {
       sendOnSignUp: true,
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user, url }) => {
-        await resend.emails.send({
-          from: env.EMAIL_FROM,
-          to: user.email,
-          subject: 'Verifica tu correo — Cufeo',
+        // Throwing is safe: Better Auth logs it in runInBackgroundOrAwait and the sign-up still completes.
+        await enviadorCorreo.enviar({
+          destino: user.email,
+          asunto: 'Verifica tu correo — Cufeo',
           html: `<p>Confirma tu cuenta de Cufeo para empezar a capturar tus facturas.</p><p><a href="${url}">Verificar correo</a></p><p>Si no creaste esta cuenta, ignora este correo.</p>`,
         });
       },

@@ -1,4 +1,5 @@
 import { Injectable, LoggerService, LogLevel } from '@nestjs/common';
+import { ClsServiceManager } from 'nestjs-cls';
 
 @Injectable()
 export class JsonLoggerService implements LoggerService {
@@ -28,6 +29,7 @@ export class JsonLoggerService implements LoggerService {
       timestamp: new Date().toISOString(),
       level,
       context,
+      ...this.idSolicitudActual(),
       message: this.resolverMensaje(message),
       ...(traceFinal !== undefined ? { trace: traceFinal } : {}),
     };
@@ -37,6 +39,16 @@ export class JsonLoggerService implements LoggerService {
     } else {
       process.stdout.write(line);
     }
+  }
+
+  /** Correlates every line of one HTTP request; absent outside a request (startup, background jobs). */
+  private idSolicitudActual(): { requestId?: string } {
+    const cls = ClsServiceManager.getClsService();
+    if (!cls.isActive()) {
+      return {};
+    }
+    const requestId = cls.getId();
+    return requestId ? { requestId } : {};
   }
 
   /**

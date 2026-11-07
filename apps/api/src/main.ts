@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import express from 'express';
+import * as Sentry from '@sentry/node';
 import { toNodeHandler } from 'better-auth/node';
 import { AppModule } from './app.module';
 import type { Env } from './config/env.schema';
@@ -18,6 +19,11 @@ async function bootstrap(): Promise<void> {
     bodyParser: false,
   });
   const configService = app.get<ConfigService<Env, true>>(ConfigService);
+
+  const sentryDsn = configService.get('SENTRY_DSN', { infer: true });
+  if (sentryDsn) {
+    Sentry.init({ dsn: sentryDsn, environment: configService.get('NODE_ENV', { infer: true }) });
+  }
 
   // Detrás de Caddy (reverse proxy) en producción: sin esto, Express ve cada
   // request como si viniera del propio Caddy, no del cliente real — rompe
@@ -63,7 +69,7 @@ async function bootstrap(): Promise<void> {
   // "*" ya no es válido, hace falta "*splat".
   app.getHttpAdapter().getInstance().all('/auth/*splat', toNodeHandler(auth));
 
-  app.use(express.json());
+  app.use(express.json({ limit: configService.get('JSON_BODY_LIMIT', { infer: true }) }));
 
   const port = configService.get('PORT', { infer: true });
   await app.listen(port);

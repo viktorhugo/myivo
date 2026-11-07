@@ -66,6 +66,13 @@ const baseEnvSchema = z.object({
   // research.md § 2 — Resend, para el correo de verificación (FR-002).
   RESEND_API_KEY: z.string().min(1),
   EMAIL_FROM: z.string().min(1, 'Remitente del correo de verificación, ej. "Cufeo <no-reply@tu-dominio.com>"'),
+  // `memoria` keeps emails in-process (tests) instead of calling Resend.
+  EMAIL_TRANSPORTE: z.enum(['resend', 'memoria']).default('resend'),
+
+  // Optional: Sentry error reporting is a no-op when unset.
+  SENTRY_DSN: z.string().url().optional(),
+  // Explicit cap for JSON bodies (Express default is 100kb, implicit).
+  JSON_BODY_LIMIT: z.string().min(1).default('100kb'),
 
   EXTRACTION_PROVIDER: extractionProviderSchema.default('claude'),
   EXTRACTION_MODEL: z.string().min(1).default('claude-sonnet-5'),

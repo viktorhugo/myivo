@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import * as Sentry from '@sentry/node';
 import { ZodError } from 'zod';
 
 interface ResolvedError {
@@ -39,6 +40,11 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const request = ctx.getRequest<Request>();
 
     const { statusCode, message, details } = this.resolveError(exception);
+
+    // No-op unless main.ts initialized Sentry (SENTRY_DSN set).
+    if (statusCode >= 500) {
+      Sentry.captureException(exception);
+    }
 
     this.logger.error(
       `${request.method} ${request.url} -> ${statusCode}: ${message}`,

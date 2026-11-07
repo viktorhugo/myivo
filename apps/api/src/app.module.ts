@@ -2,10 +2,14 @@ import { Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { ClsModule } from 'nestjs-cls';
+import { ThrottlerModule } from '@nestjs/throttler';
+import type { Request, Response } from 'express';
 import { ClsPluginTransactional, type TransactionalAdapter } from '@nestjs-cls/transactional';
 import { TransactionalAdapterPrisma } from '@nestjs-cls/transactional-adapter-prisma';
 import { AppController } from './app.controller';
 import { validateEnv } from './config/env.schema';
+import { CABECERA_ID_SOLICITUD, idDeSolicitud } from './common/request-id';
+import { LIMITE_SUBIDAS_POR_USUARIO, rastreadorPorUsuario } from './common/throttle-por-usuario';
 import { PrismaModule } from './prisma/prisma.module';
 import { PrismaService } from './prisma/prisma.service';
 import { AuthModule } from './modules/auth/auth.module';
@@ -29,7 +33,14 @@ import { NotificacionesModule } from './modules/notificaciones/notificaciones.mo
     // (research.md § 3).
     ClsModule.forRoot({
       global: true,
-      middleware: { mount: true },
+      middleware: {
+        mount: true,
+        generateId: true,
+        idGenerator: (req: Request) => idDeSolicitud(req.headers[CABECERA_ID_SOLICITUD]),
+        setup: (cls, _req: Request, res: Response) => {
+          res.setHeader(CABECERA_ID_SOLICITUD, cls.getId());
+        },
+      },
       plugins: [
         new ClsPluginTransactional({
           imports: [PrismaModule],
@@ -54,6 +65,12 @@ import { NotificacionesModule } from './modules/notificaciones/notificaciones.mo
           enableTransactionProxy: true,
         }),
       ],
+    }),
+    // Global; only routes that opt in with @UseGuards(ThrottlerGuard) are limited.
+    ThrottlerModule.forRoot({
+      throttlers: [LIMITE_SUBIDAS_POR_USUARIO],
+      getTracker: rastreadorPorUsuario,
+      errorMessage: 'Demasiadas solicitudes seguidas — esperá un momento antes de volver a intentar.',
     }),
     PrismaModule,
     NotificacionesModule,
