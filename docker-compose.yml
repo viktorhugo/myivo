@@ -27,6 +27,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      permisos-volumenes:
+        condition: service_completed_successfully
     env_file:
       - apps/api/.env
     environment:
@@ -81,6 +83,32 @@ services:
       retries: 5
       start_period: 60s
 
+  # One-shot: volumes created while api/caddy ran as root keep root-owned
+  # files, and the non-root processes could no longer write invoices or renew
+  # certificates. Hands them to node (1000, Dockerfile.api) and caddy (1001,
+  # Dockerfile.web) only when the owner differs, so later starts are no-ops.
+  permisos-volumenes:
+    image: alpine:3
+    restart: "no"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+    volumes:
+      - invoice_images:/vol/invoices
+      - caddy_data:/vol/caddy-data
+      - caddy_config:/vol/caddy-config
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        ajustar() { [ "$$(stat -c %u:%g "$$1")" = "$$2" ] || chown -R "$$2" "$$1"; }
+        ajustar /vol/invoices 1000:1000
+        ajustar /vol/caddy-data 1001:1001
+        ajustar /vol/caddy-config 1001:1001
+
   caddy:
     build:
       context: .
@@ -89,6 +117,8 @@ services:
     depends_on:
       api:
         condition: service_healthy
+      permisos-volumenes:
+        condition: service_completed_successfully
     # Corre como usuario `caddy` (Dockerfile.web): solo necesita poder
     # escuchar en 80/443. Sin `no-new-privileges`, que anularía esa
     # capability de archivo.

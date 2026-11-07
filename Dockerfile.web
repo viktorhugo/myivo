@@ -25,7 +25,7 @@ FROM caddy:2-alpine
 # flag anula las capabilities de archivo.
 RUN apk add --no-cache libcap \
     && setcap cap_net_bind_service=+ep /usr/bin/caddy \
-    && addgroup -S caddy && adduser -S -G caddy -H -s /sbin/nologin caddy \
+    && addgroup -S -g 1001 caddy && adduser -S -u 1001 -G caddy -H -s /sbin/nologin caddy \
     && mkdir -p /data/caddy /config/caddy \
     && chown -R caddy:caddy /data /config
 COPY --from=build --chown=caddy:caddy /app/apps/web/dist /srv/web
