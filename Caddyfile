@@ -5,7 +5,29 @@
 # {$APP_DOMAIN} se define como variable de entorno al desplegar (p. ej. facturas.tudominio.com).
 # Caddy obtiene y renueva el certificado TLS automáticamente para ese dominio.
 {$APP_DOMAIN} {
-	encode gzip
+	encode zstd gzip
+
+	# Headers de seguridad para toda respuesta (SPA y /api).
+	# - HSTS sin `preload`: entrar a la lista de precarga de los navegadores
+	#   es difícil de revertir; se agrega solo cuando el dominio esté estable.
+	# - CSP: el único <script> inline es el anti-flash de tema de
+	#   apps/web/index.html, permitido por su hash. Si ese script cambia, el
+	#   hash cambia: recalcularlo con `scripts/csp-hash-script-inline.sh` y
+	#   actualizar esta línea (si no, el navegador lo bloquea y la página
+	#   arranca en el tema por defecto hasta que monta React).
+	# - style-src 'unsafe-inline': la app usa atributos `style={...}` de
+	#   React, que CSP trata como estilos inline.
+	# - img-src blob: data:: las imágenes de facturas se cargan como blob URL
+	#   autenticado (no con <img src> directo a la API).
+	# - camera=(self): la captura usa la cámara desde la propia página.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-krEsB7U9sj0VL8HCKr8bppagiYA7O+CGMEKTsNk6+JY='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+	}
 
 	# Backend NestJS. handle_path (no handle) quita el prefijo /api antes de
 	# reenviar — ningún @Controller() de apps/api está montado bajo /api (ver

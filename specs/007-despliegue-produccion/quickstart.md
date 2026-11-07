@@ -7,9 +7,9 @@ Esta es la guía que SC-001 exige que exista ("siguiendo el procedimiento docume
 - Un VPS Linux nuevo con Docker + Docker Compose Plugin instalados — **ver § 0 abajo si todavía no tenés ninguno** (decisión tomada: DigitalOcean, 1 vCPU/2GB, ~$12/mes).
 - Un dominio propio con su registro DNS (A/AAAA) ya apuntando a la IP del VPS — **ver § 0.2** si todavía no tenés dominio.
 - **`age` y `rclone` instalados en el VPS mismo** (`scripts/backup-db.sh`/`scripts/restore.sh` corren ahí directamente, no dentro de un contenedor — README.md § Stack): en Debian/Ubuntu, `apt install age` (o el binario desde [age-encryption.org](https://age-encryption.org/)) y `curl https://rclone.org/install.sh | sudo bash`.
-- Una cuenta en un proveedor de almacenamiento de objetos compatible con S3 (decisión tomada: Backblaze B2, 10GB gratis) con un bucket creado y credenciales generadas — **ver § 0.3**. Con esas credenciales, correr `rclone config` **en el VPS** para armar el remoto — su nombre (p. ej. `b2prod:mi-bucket/produccion`) es el valor de `MYIVO_BACKUP_REMOTE` — **ver § 0.4**.
+- Una cuenta en un proveedor de almacenamiento de objetos compatible con S3 (decisión tomada: Backblaze B2, 10GB gratis) con un bucket creado y credenciales generadas — **ver § 0.3**. Con esas credenciales, correr `rclone config` **en el VPS** para armar el remoto — su nombre (p. ej. `b2prod:mi-bucket/produccion`) es el valor de `CUFEO_BACKUP_REMOTE` — **ver § 0.4**.
 - Una cuenta de Resend con `RESEND_API_KEY` (ya requerido desde `specs/006-multi-usuario`, sin cambios).
-- Generado localmente: una llave `age` (`age-keygen`) para `MYIVO_BACKUP_ENCRYPTION_KEY`, y guardada aparte, fuera del VPS, en tu gestor de contraseñas (FR-018a — este paso es manual a propósito, ver contracts/env-vars.md). Es la MISMA llave que va en el `.env` del VPS — `age-keygen` corre una sola vez (en tu máquina o en el VPS, da igual), no una vez por lugar. Paso a paso ya cubierto en `specs/007-despliegue-produccion/PENDIENTES.md`.
+- Generado **en tu máquina, no en el VPS**: un par de llaves `age` (`age-keygen -o cufeo-backup.key`). La llave **privada** (el archivo completo) va a tu gestor de contraseñas y nunca al servidor (FR-018a). En el `.env` del VPS solo va la **pública** como `CUFEO_BACKUP_RECIPIENT` — la línea `# public key: age1...` que imprime `age-keygen` (o `age-keygen -y cufeo-backup.key`). Con la pública el servidor puede cifrar respaldos pero no descifrarlos: si alguien lo compromete, no puede leer los respaldos ya subidos. Detalle en contracts/backup-restore.md.
 
 ## 0. Conseguir la infraestructura, desde cero
 
@@ -72,7 +72,7 @@ rclone config
 Seguí el asistente interactivo:
 
 - `n` → nuevo remoto.
-- Nombre: `b2prod` (o el que quieras — eso es lo que después va en `MYIVO_BACKUP_REMOTE`).
+- Nombre: `b2prod` (o el que quieras — eso es lo que después va en `CUFEO_BACKUP_REMOTE`).
 - Tipo: buscá/escribí `b2` (Backblaze B2 — no "s3", `rclone` tiene soporte nativo para B2).
 - `account`: pegá el **keyID** del paso 0.3.
 - `key`: pegá la **applicationKey** del paso 0.3.
@@ -85,7 +85,7 @@ Confirmá que funciona:
 rclone lsd b2prod:
 ```
 
-Debería listar tu bucket sin error. El valor de `MYIVO_BACKUP_REMOTE` en tu `.env` va a ser `b2prod:cufeo-backups-tu-nombre/produccion` (el nombre de tu bucket real + una carpeta, p. ej. `produccion`).
+Debería listar tu bucket sin error. El valor de `CUFEO_BACKUP_REMOTE` en tu `.env` va a ser `b2prod:cufeo-backups-tu-nombre/produccion` (el nombre de tu bucket real + una carpeta, p. ej. `produccion`).
 
 Con esto ya tenés los 3 prerrequisitos resueltos — seguí con la llave `age` (PENDIENTES.md) y después con "## 1. Preparar la configuración" de acá abajo.
 
@@ -97,7 +97,7 @@ cp .env.example .env                       # raíz — Postgres, Caddy, respaldo
 cp apps/api/.env.example apps/api/.env      # API — Better Auth, extracción, límites (contracts/env-vars.md)
 ```
 
-Editar ambos `.env` con los valores reales — en particular, los que `contracts/env-vars.md` marca como "deben cambiar en producción": `NODE_ENV=production`, `BETTER_AUTH_URL`/`WEB_ORIGIN` al dominio real (`https://...`), `APP_DOMAIN`/`CADDY_ACME_EMAIL`, `MYIVO_BACKUP_ENCRYPTION_KEY`/`MYIVO_BACKUP_REMOTE`.
+Editar ambos `.env` con los valores reales — en particular, los que `contracts/env-vars.md` marca como "deben cambiar en producción": `NODE_ENV=production`, `BETTER_AUTH_URL`/`WEB_ORIGIN` al dominio real (`https://...`), `APP_DOMAIN`/`CADDY_ACME_EMAIL`, `CUFEO_BACKUP_RECIPIENT` (llave pública)/`CUFEO_BACKUP_REMOTE`.
 
 ## 2. Levantar el sistema (US1)
 
@@ -139,22 +139,26 @@ docker compose up -d api
 ./scripts/backup-db.sh
 ```
 
-**Verificación del respaldo**: exit code `0`; el archivo `.tar.age` aparece tanto en `backups/` como en el bucket remoto (revisar desde la consola del proveedor o `rclone ls "$MYIVO_BACKUP_REMOTE"`); `curl https://<tu-dominio>/health` refleja `ultimoRespaldo.resultado: "ok"` (contracts/health.md).
+**Verificación del respaldo**: exit code `0`; el archivo `.tar.age` aparece tanto en `backups/` como en el bucket remoto (revisar desde la consola del proveedor o `rclone ls "$CUFEO_BACKUP_REMOTE"`); `curl https://<tu-dominio>/health` refleja `ultimoRespaldo.resultado: "ok"` (contracts/health.md).
 
 **Simulacro de restauración (FR-020 — MUST ejecutarse al menos una vez, no es opcional)**: hacerlo primero contra un entorno desechable, nunca directo sobre producción real la primera vez:
 
 ```bash
 # En un VPS/entorno Docker limpio y separado del de producción:
 git clone <repo> && cd myivo
-cp .env.example .env                       # editar: mismas MYIVO_BACKUP_ENCRYPTION_KEY/MYIVO_BACKUP_REMOTE que en producción
+cp .env.example .env                       # editar: mismos CUFEO_BACKUP_RECIPIENT/CUFEO_BACKUP_REMOTE que en producción
 cp apps/api/.env.example apps/api/.env      # con los valores de ejemplo alcanza — restore.sh no los usa, pero docker-compose.yml exige que el archivo exista
 docker compose up -d postgres
-./scripts/restore.sh cufeo-<timestamp>.tar.age
+# La llave privada se trae del gestor de contraseñas solo para esto, y se borra al terminar:
+./scripts/restore.sh cufeo-<timestamp>.tar.age --identidad ./cufeo-backup.key
+rm ./cufeo-backup.key
 ```
 
 **Verificación**: exit code `0`; el conteo de facturas restauradas que imprime el script coincide con el de origen; abrir un par de facturas al azar en la UI del entorno restaurado y confirmar que la imagen original carga igual que en producción (SC-005). Solo después de que este simulacro haya pasado una vez, FR-020 se considera cumplido — y recién ahí es razonable confiar en restaurar sobre producción real si el VPS original se pierde de verdad.
 
-Revisar también: varios días de respaldos acumulados en `backups/` y en el remoto (FR-019); intentar `restore.sh` sin `--forzar` contra un Postgres que ya tiene datos MUST rechazarse (contracts/backup-restore.md).
+Revisar también: varios días de respaldos acumulados en `backups/` y en el remoto (FR-019); intentar `restore.sh` sin `--forzar` contra un Postgres que ya tiene esquema MUST rechazarse con exit `1`; con una llave equivocada MUST fallar con exit `3` sin haber tocado la base (contracts/backup-restore.md).
+
+**Con Podman en vez de Docker** (máquina de desarrollo): los scripts aceptan `CUFEO_COMPOSE="podman compose"`, p. ej. `CUFEO_COMPOSE="podman compose" ./scripts/backup-db.sh`.
 
 ## 7. Montos altos (US6)
 

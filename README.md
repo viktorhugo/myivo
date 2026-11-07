@@ -10,7 +10,7 @@ Sistema de captura y registro estructurado de facturas físicas y electrónicas 
 - **Monorepo**: pnpm + Turborepo
 - **Cuentas**: Better Auth (registro con correo/contraseña, verificación de correo vía Resend, sesión por cookie) + Row-Level Security de PostgreSQL como segunda capa de aislamiento entre cuentas, además del `usuarioId` explícito en cada consulta — ver abajo
 - **Extracción**: adaptador `InvoiceExtractor` sobre Claude, OpenAI, Gemini, o cualquier proveedor compatible con la API de OpenAI (Z.ai, Qwen, Kimi, u OpenRouter — agregador con acceso a muchos modelos abiertos con visión, como Qwen3-VL o GLM, bajo una sola cuenta) — ver `specs/001-captura-facturas/research.md` § 10. DeepSeek está preparado en el código pero deshabilitado: su API pública todavía no acepta imágenes.
-- **Despliegue**: Docker Compose + Caddy (TLS automático) — ver § Despliegue abajo. `scripts/backup-db.sh`/`scripts/restore.sh` corren en el VPS mismo (no dentro de un contenedor) y necesitan dos binarios instalados ahí: [`age`](https://age-encryption.org/) (cifrado simétrico) y [`rclone`](https://rclone.org/) (subida al proveedor de almacenamiento externo).
+- **Despliegue**: Docker Compose + Caddy (TLS automático) — ver § Despliegue abajo. `scripts/backup-db.sh`/`scripts/restore.sh` corren en el VPS mismo (no dentro de un contenedor) y necesitan dos binarios instalados ahí: [`age`](https://age-encryption.org/) (cifrado con llave pública: el servidor cifra pero no puede descifrar) y [`rclone`](https://rclone.org/) (subida al proveedor de almacenamiento externo).
 
 ## Temas visuales
 
@@ -82,7 +82,10 @@ cp .env.example .env                       # credenciales de postgres/caddy
 cp apps/api/.env.example apps/api/.env     # ver comentarios de cada variable en el archivo
 
 # Base de datos — una sola migración aplica todo (facturas, cuentas, y las
-# políticas de Row-Level Security, ya versionadas como migraciones normales)
+# políticas de Row-Level Security, ya versionadas como migraciones normales).
+# Con Podman en vez de Docker Desktop: `podman compose up -d postgres` (o
+# exportá DOCKER_HOST al socket de Podman para que `docker compose` le hable).
+# Los scripts de scripts/ aceptan CUFEO_COMPOSE="podman compose".
 docker compose up -d postgres
 pnpm --filter @cufeo/api prisma:migrate
 
@@ -110,11 +113,16 @@ pnpm typecheck
 pnpm lint
 ```
 
-**CI** (`.github/workflows/ci.yml`): typecheck + lint + tests de `packages/domain` en cada push a `main` y en cada PR. Deliberadamente NO corre `aislamiento-cuentas.e2e-spec.ts` — necesitaría un Postgres efímero ya migrado (RLS incluido) y un `RESEND_API_KEY` real para el correo de verificación del signup; queda pendiente hasta resolver esas dos credenciales de CI.
+**CI** (`.github/workflows/ci.yml`), en cada push a `main` y en cada PR:
+
+- typecheck + lint de todo el monorepo, tests de `packages/domain` y build de `apps/web`;
+- tests de `apps/api` (unitarios + e2e) contra un Postgres efímero del propio workflow: `test/global-setup.ts` crea y migra una base `<db>_test` (RLS incluido), y el correo usa el transporte en memoria — ningún test llama a Resend.
+
+**Probar la app en un iPhone contra la API local**: `scripts/dev-dispositivo.sh <url-del-túnel>` con un túnel de `cloudflared` (no tunnelmole, que rompe el login) — pasos completos en [specs/009-publicacion-app-store/quickstart.md](specs/009-publicacion-app-store/quickstart.md) § 1b.
 
 ## Despliegue
 
-`docker compose up -d --build` levanta el sistema completo en un VPS: Postgres (solo accesible desde el propio servidor), la API (`Dockerfile.api`), y Caddy (`Dockerfile.web`) sirviendo la SPA compilada y haciendo proxy de `/api/*` hacia la API con HTTPS automático (Let's Encrypt). Las imágenes originales viven en el volumen Docker `invoice_images`, nunca sobrescritas (constitution Principio I). Las migraciones de Prisma se aplican solas al arrancar el contenedor `api` — no hay ningún paso manual de base de datos.
+`docker compose up -d --build` levanta el sistema completo en un VPS: Postgres (solo accesible desde el propio servidor), la API (`Dockerfile.api`), y Caddy (`Dockerfile.web`) sirviendo la SPA compilada y haciendo proxy de `/api/*` hacia la API con HTTPS automático (Let's Encrypt) y headers de seguridad (HSTS, CSP, nosniff — ver comentarios del `Caddyfile`; si cambia el script inline de `apps/web/index.html`, recalcular su hash con `scripts/csp-hash-script-inline.sh`). La API y Caddy corren como usuarios sin privilegios, y Caddy espera a que la API pase su healthcheck (`GET /health` con la base de datos `ok`) antes de arrancar. Las imágenes originales viven en el volumen Docker `invoice_images`, nunca sobrescritas (constitution Principio I). Las migraciones de Prisma se aplican solas al arrancar el contenedor `api` — no hay ningún paso manual de base de datos.
 
 Procedimiento completo, variable por variable, y qué validar en cada paso: [specs/007-despliegue-produccion/quickstart.md](specs/007-despliegue-produccion/quickstart.md).
 
@@ -139,6 +147,6 @@ Procedimiento completo de empaquetado, verificación y TestFlight: [specs/009-pu
 
 **Notificaciones de seguridad** (constitution Principio VII v2.2.0): activar/desactivar 2FA, agregar/eliminar un passkey, cambiar la contraseña, y todo el ciclo de borrado de cuenta (programar, cancelar, purgar) envían un correo de aviso al titular — vía Resend, mismo proveedor que la verificación de correo. Es la única señal que el titular tiene si alguien distinto a él hizo el cambio.
 
-**Backups**: `scripts/backup-db.sh` — `pg_dump` de la base de datos + las imágenes originales de facturas, empaquetados juntos, cifrados con `age` y subidos con `rclone` a un proveedor de almacenamiento de objetos externo (p. ej. Backblaze B2) en cada corrida; rotación local de 14 días por defecto, pensado para un cron diario en el VPS (ver comentario del script para el crontab exacto). La llave de cifrado (`MYIVO_BACKUP_ENCRYPTION_KEY`) MUST guardarse también fuera del servidor — nunca solo en la máquina que se está respaldando. `scripts/restore.sh` es el procedimiento inverso, documentado y probado de punta a punta contra un entorno limpio (ver [quickstart.md](specs/007-despliegue-produccion/quickstart.md) § 6). El resultado de cada corrida (éxito o fallo) se puede consultar sin leer logs en `GET /health` (`ultimoRespaldo`).
+**Backups**: `scripts/backup-db.sh` — `pg_dump` de la base de datos + las imágenes originales de facturas, empaquetados juntos, cifrados con `age` y subidos con `rclone` a un proveedor de almacenamiento de objetos externo (p. ej. Backblaze B2) en cada corrida; rotación local de 14 días por defecto, pensado para un cron diario en el VPS (ver comentario del script para el crontab exacto). El servidor solo tiene la llave **pública** (`CUFEO_BACKUP_RECIPIENT`); la privada vive fuera del servidor (gestor de contraseñas) y solo se usa al restaurar (`restore.sh --identidad`), así que comprometer el VPS no expone los respaldos ya subidos. El remoto se poda con la misma retención que el local. `scripts/restore.sh` es el procedimiento inverso — corre la restauración en una sola transacción que se detiene en el primer error, documentado y probado de punta a punta contra un entorno limpio (ver [quickstart.md](specs/007-despliegue-produccion/quickstart.md) § 6). El resultado de cada corrida (éxito o fallo) se puede consultar sin leer logs en `GET /health` (`ultimoRespaldo`).
 
 **Purga de cuentas eliminadas** (specs/008-borrado-cuenta, constitution Principio I v2.1.0): `scripts/purgar-cuentas-eliminadas.sh` — mismo patrón que el backup (cron del VPS, no un scheduler dentro de la API). Pensado para correr después del backup diario (sugerido 4:00 a.m., una hora después de los 3:00 a.m. del backup), así cualquier cuenta purgada ese día ya quedó respaldada antes de destruirse. Destruye de forma irreversible los archivos originales y derivados, las facturas y el registro de cualquier cuenta cuya ventana de reversión de 30 días ya venció sin que su titular la cancelara — ver comentario del script para el crontab exacto.

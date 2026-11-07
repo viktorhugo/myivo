@@ -28,6 +28,18 @@ npx cap open ios
 
 > Nota: `xcodebuild -scheme App build` desde la terminal (sin abrir Xcode) devuelve "Supported platforms for the buildables in the current scheme is empty" y no encuentra el simulador, aunque el simulador exista (confirmado con `xcrun simctl list devices`). Parece un tema de configuración del scheme generado por Capacitor, no del código de Cufeo — abrir el proyecto en Xcode y correrlo desde ahí (▶) funciona distinto a la build por CLI. No se investigó más a fondo; si hace falta compilar por CLI (p. ej. para CI), hay que resolver esto primero.
 
+## 1b. Probar en un iPhone real contra la API local (túnel)
+
+El WebView de iOS necesita una API alcanzable por `https://` desde el teléfono, y la URL de la API queda **horneada en el build** (`VITE_API_BASE_URL`): cambiar de túnel sin reconstruir deja la app apuntando al túnel viejo.
+
+1. API local corriendo: `pnpm --filter @cufeo/api dev`.
+2. Túnel en otra terminal — **cloudflared, no tunnelmole**: `cloudflared tunnel --url http://localhost:3000`. Copiá la URL `https://<algo>.trycloudflare.com` que imprime. (tunnelmole devuelve 502 a la respuesta exitosa de `POST /auth/sign-in/email` aunque la API responda 200 — verificado el 2026-11-06 —, así que el login nunca funciona por ahí.)
+3. A mano, en `apps/api/.env`: `BETTER_AUTH_URL=<url del túnel>`, y reiniciá la API (los links del correo de verificación dependen de esa URL). Al terminar de probar, volvé a `http://localhost:3000` para el desarrollo web normal; los tests de la API ya fijan su propio valor y no dependen de esto.
+4. `./scripts/dev-dispositivo.sh <url del túnel>` — verifica que la API responda local y por el túnel, reconstruye `apps/web` con `VITE_API_BASE_URL=<url>` (usando `build:native` si existe) y corre `npx cap sync ios`.
+5. Corré la app desde Xcode (`cd apps/web && npx cap open ios`).
+
+Cada vez que cloudflared se reinicia, la URL cambia (túnel rápido sin cuenta): hay que repetir 3 y 4. Un túnel con nombre en una cuenta de Cloudflare evita eso.
+
 ## 2. Confirmar que los flujos existentes no cambiaron (US1)
 
 - Loguearse y navegar captura, listado, detalle, reportes y cuenta — debe verse y comportarse igual que en la versión web (US1 Acceptance Scenario 2).

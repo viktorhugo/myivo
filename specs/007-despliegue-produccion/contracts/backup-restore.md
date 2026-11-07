@@ -2,45 +2,65 @@
 
 US5 se prueba end-to-end a través de estos dos scripts — este es su contrato de entrada/salida/código de retorno, no solo su descripción narrativa.
 
-## `scripts/backup-db.sh` (extiende el existente, mismo archivo)
+> **Actualizado 2026-11-07** (auditoría integral, `odd/tasks/mejoras-auditoria-integral.md` S8/S34): el respaldo se cifra solo con la llave **pública** de `age` (la privada ya no vive en el servidor), la restauración corre en una sola transacción que se detiene en el primer error, el remoto se poda con la misma retención, y las variables pasan de `MYIVO_BACKUP_*` a `CUFEO_BACKUP_*` (los nombres viejos siguen funcionando como fallback).
 
-**Ya existe y no cambia**: `pg_dump` vía `docker compose exec -T postgres`, gzip, escritura en `backups/`, falla ruidosa si el dump queda vacío, rotación local por `MYIVO_BACKUP_RETENCION_DIAS` (default 14).
+## Variables
 
-**Se agrega, en orden, dentro del mismo script**:
+| Variable | Dónde vive | Uso |
+|---|---|---|
+| `CUFEO_BACKUP_RECIPIENT` | `.env` de la raíz (servidor) | Llave **pública** de `age` (`age1...`). Solo puede cifrar. |
+| Llave privada de `age` | **Fuera del servidor** (gestor de contraseñas / offline) | Solo se trae al restaurar, con `--identidad <archivo>`. |
+| `CUFEO_BACKUP_REMOTE` | `.env` de la raíz | Remoto de `rclone`. |
+| `CUFEO_BACKUP_DIR` | opcional | Default `./backups`. |
+| `CUFEO_BACKUP_RETENCION_DIAS` | opcional | Retención local, default 14. |
+| `CUFEO_BACKUP_RETENCION_REMOTA_DIAS` | opcional | Retención remota, default igual a la local; `0` desactiva la poda remota. |
+| `CUFEO_COMPOSE` | opcional | Comando de compose, default `docker compose` (con Podman: `podman compose`). |
 
-1. Empaquetar las imágenes: `docker compose exec -T api tar -czf - -C "$IMAGE_STORAGE_PATH" .` (mismo patrón que el `pg_dump` ya existente — el mismo comando que ya usa la propia app para leer ese path) → `backups/cufeo-<timestamp>-imagenes.tar.gz`.
-2. Combinar el dump de BD + el tar de imágenes en un único paquete: `backups/cufeo-<timestamp>.tar`.
-3. Cifrar con `age` usando `MYIVO_BACKUP_ENCRYPTION_KEY` → `backups/cufeo-<timestamp>.tar.age`. El `.tar` sin cifrar intermedio se borra de inmediato tras un cifrado exitoso — nunca queda un artefacto sin cifrar en disco más tiempo del necesario para producir el cifrado.
-4. Subir con `rclone copy` a `MYIVO_BACKUP_REMOTE`.
-5. Escribir `backups/ultimo-estado.json`.
+Compatibilidad: si solo existe `MYIVO_BACKUP_ENCRYPTION_KEY` (la llave privada del esquema anterior), `backup-db.sh` deriva la pública de ella con `age-keygen -y` y avisa por stderr; `restore.sh` la usa si no se pasa `--identidad`. Es solo transitorio: la privada debe salir del servidor.
+
+## `scripts/backup-db.sh`
+
+**Pasos, en orden**:
+
+1. `pg_dump` vía `${CUFEO_COMPOSE} exec -T postgres`, gzip. Va antes que las imágenes: una factura creada entre ambos pasos deja como mucho una imagen huérfana, nunca una fila sin su imagen.
+2. Imágenes: `${CUFEO_COMPOSE} exec -T api tar -czf - -C "$IMAGE_STORAGE_PATH" .`.
+3. Empaquetar ambos y cifrar con `age -e -r "$CUFEO_BACKUP_RECIPIENT"` → `backups/cufeo-<timestamp>.tar.age`. Los intermedios sin cifrar viven solo en un directorio temporal que se borra siempre (éxito o fallo).
+4. Subir con `rclone copy` a `CUFEO_BACKUP_REMOTE`.
+5. Rotación: borra `cufeo-*.tar.age` (y `myivo-*.tar.age` del nombre anterior) con más de `CUFEO_BACKUP_RETENCION_DIAS` días en local, y con más de `CUFEO_BACKUP_RETENCION_REMOTA_DIAS` días en el remoto (`rclone delete --min-age`). Una poda remota fallida avisa por stderr pero no invalida el respaldo ya subido.
+6. Escribir `backups/ultimo-estado.json`.
 
 **Exit codes**:
 
 | Código | Significado | Efecto en `ultimo-estado.json` |
 |---|---|---|
-| `0` | Dump + imágenes + cifrado + subida, los 4 pasos completos. | `{"resultado": "ok", "fecha": "<ahora>"}` |
-| `≠0` | Cualquier paso falló (dump vacío, `age`/`rclone` no instalado, credenciales de `rclone` inválidas, subida interrumpida). | `{"resultado": "fallido", "fecha": "<ahora>", "mensaje": "<motivo, sin secretos>"}` |
+| `0` | Dump + imágenes + cifrado + subida completos. | `{"resultado": "ok", "fecha": "<ahora>"}` |
+| `≠0` | Cualquier paso falló (dump vacío, `age`/`rclone` no instalado, recipient inválido, subida interrumpida). | `{"resultado": "fallido", "fecha": "<ahora>", "mensaje": "<motivo, sin secretos>"}` |
 
-En cualquier fallo, el script MUST salir distinto de 0 (cron ya lo reporta por su propio mecanismo de correo-en-stderr, documentado en el propio script) y MUST dejar escrito el estado de fallo — nunca terminar en silencio ni con un archivo `.age` a medio subir presentado como éxito.
+**No side effects si falla temprano**: sin `CUFEO_BACKUP_RECIPIENT` (o con un valor que no empieza con `age1`) o sin `CUFEO_BACKUP_REMOTE`, el script sale antes de generar cualquier archivo.
 
-**No side effects si falla temprano**: si `MYIVO_BACKUP_ENCRYPTION_KEY`/`MYIVO_BACKUP_REMOTE` no están configuradas, el script MUST salir antes de generar cualquier archivo — nunca dejar un `.sql.gz`/`.tar` sin cifrar como único resultado de la corrida (ver contracts/env-vars.md).
+## `scripts/restore.sh`
 
-## `scripts/restore.sh` (nuevo)
+**Invocación**: `./scripts/restore.sh <archivo-o-nombre> --identidad <archivo-llave-privada> [--forzar]` — acepta un archivo local, uno dentro de `backups/`, o un nombre que descarga desde `CUFEO_BACKUP_REMOTE`. La identidad también puede venir de `CUFEO_BACKUP_IDENTITY_FILE`.
 
-**Invocación**: `./scripts/restore.sh <ruta-o-nombre-de-archivo-de-respaldo>` — acepta un archivo local en `backups/` o un nombre para descargar desde `MYIVO_BACKUP_REMOTE` vía `rclone copy` si no existe localmente.
+**Orden**: descifra y valida el contenido **antes** de tocar la base — una llave equivocada o un archivo corrupto se detecta sin haber borrado nada.
 
-**Precondición de seguridad** (responde al Edge Case del spec "¿qué pasa si se restaura sobre un servidor que ya tiene datos?"): el script MUST verificar que la base de datos destino esté vacía (p. ej. `SELECT COUNT(*) FROM facturas` — si la tabla no existe todavía o da error, se asume limpia) antes de restaurar. Si ya tiene datos, el script se detiene con un mensaje explícito y exige un flag `--forzar` explícito para continuar — nunca sobrescribe datos existentes por defecto (consistente con el Principio I: ni siquiera una restauración puede pisar evidencia existente sin una confirmación explícita).
+**Precondición de seguridad**: si la base destino ya tiene cualquier tabla en el esquema `public`, el script se detiene y exige `--forzar`. Con `--forzar`, borra el esquema `public` completo (`DROP SCHEMA public CASCADE; CREATE SCHEMA public;`) y restaura encima — nunca mezcla un dump con un esquema existente.
 
-**Pasos**: descargar (si aplica) → descifrar con `age -d` usando `MYIVO_BACKUP_ENCRYPTION_KEY` → destar → `psql` restaura el `.sql.gz` → las imágenes se copian al volumen `invoice_images` (vía `docker compose cp`/equivalente, montado en el contenedor `api`).
+**Rol de la app**: `pg_dump` no exporta roles, y el dump trae `GRANT` al rol no superusuario con el que la API consulta (`cufeo_app`, o `CUFEO_APP_ROLE`). El script lo crea si no existe antes de restaurar.
+
+**Base de datos**: `psql -v ON_ERROR_STOP=1 --single-transaction` — o entra el dump completo o no entra nada.
+
+**Imágenes**: se extraen al volumen `invoice_images` con `${CUFEO_COMPOSE} run --rm --no-deps --entrypoint sh api`, como el usuario `node` de la imagen. Un volumen creado cuando la API corría como root necesita una vez: `docker compose run --rm --no-deps --user root --cap-add CHOWN --entrypoint sh api -c 'chown -R node:node /data/invoices'`.
 
 **Exit codes**:
 
 | Código | Significado |
 |---|---|
 | `0` | Restauración completa — BD e imágenes coinciden con el respaldo elegido. |
-| `1` | Precondición de seguridad falló (destino no vacío, sin `--forzar`). |
-| `≠0, ≠1` | Fallo técnico (descarga, descifrado con llave incorrecta, `psql` con error). |
+| `1` | Precondición de seguridad falló (destino con esquema, sin `--forzar`). |
+| `2` | Uso incorrecto (falta el archivo o la identidad). |
+| `3` | Fallo técnico (descifrado con llave incorrecta, respaldo corrupto, `psql` con error). |
 
-**Salida esperada en éxito**: un mensaje final explícito con el conteo de facturas restauradas, para que el paso de verificación del quickstart tenga algo concreto que comparar contra el origen (SC-005: "el 100% de las facturas... quedan disponibles e idénticas").
+**Salida esperada en éxito**: un mensaje final con el conteo de facturas restauradas (SC-005).
 
-**FR-020** exige que este procedimiento se haya ejecutado al menos una vez de principio a fin antes de darse por completo — ver quickstart.md, sección de restauración, que es literalmente la ejecución de este contrato contra un entorno limpio.
+**FR-020** exige que este procedimiento se haya ejecutado al menos una vez de principio a fin antes de darse por completo — ver quickstart.md, sección de restauración.

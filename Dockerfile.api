@@ -9,6 +9,15 @@
 # internos no triviales de reconstruir a mano; copiar todo es más simple y
 # confiable para una app personal en un solo VPS, donde el tamaño de imagen no
 # es la restricción (research.md § 10 prioriza confiabilidad sobre tamaño).
+#
+# `pnpm deploy --prod` no sirve acá: el runtime necesita dos devDependencies
+# de apps/api — el CLI `prisma` (docker-entrypoint.sh corre `prisma migrate
+# deploy` al arrancar) y `tsx` (scripts/purgar-cuentas-eliminadas.sh corre el
+# comando de purga con él). Una imagen solo-producción rompería ambos.
+#
+# El proceso corre como `node` (no root): la API procesa archivos que sube
+# cualquier usuario (sharp, heic-decode), así que una vulnerabilidad ahí no
+# debería tener privilegios de root dentro del contenedor.
 
 FROM node:22-bookworm-slim AS build
 # `bookworm-slim` no trae libssl instalado — sin esto, `prisma generate`
@@ -49,11 +58,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl \
 # hereda el del stage de build (cada FROM arranca de cero), solo lo que se
 # copia explícitamente vía COPY --from.
 RUN corepack enable
-ENV NODE_ENV=production
+ENV NODE_ENV=production \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 WORKDIR /app
-COPY --from=build /app /app
+# --chown en el COPY (no un `chown -R` aparte): no duplica la capa de
+# node_modules en el tamaño de la imagen.
+COPY --from=build --chown=node:node /app /app
+# Punto de montaje del volumen de imágenes (IMAGE_STORAGE_PATH en
+# docker-compose.yml): un volumen nombrado nuevo hereda este dueño.
+RUN mkdir -p /data/invoices && chown node:node /data/invoices \
+    && chmod +x /app/apps/api/docker-entrypoint.sh
+
+USER node
+# Descarga pnpm (versión de "packageManager" en package.json) para el
+# usuario `node` en el build, no en el primer arranque del contenedor.
+RUN corepack install
 WORKDIR /app/apps/api
-RUN chmod +x docker-entrypoint.sh
 
 EXPOSE 3000
 

@@ -5,9 +5,16 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verificar:
-    name: typecheck + lint + tests de dominio
+    name: typecheck + lint + tests de dominio + build web
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,10 +36,61 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
 
-      # Solo packages/domain: es el único paquete con tests que no requieren
-      # una base de datos real (constitution Principio VIII). El test de
-      # aislamiento entre cuentas de apps/api (aislamiento-cuentas.e2e-spec.ts)
-      # necesita Postgres ya migrado (RLS incluido) y un RESEND_API_KEY real
-      # para el correo de verificación en el signup — deliberadamente fuera
-      # de este workflow por ahora, hasta wiring aparte con esos dos.
       - run: pnpm exec turbo run test --filter=@cufeo/domain
+
+      # Build web (no nativo): detecta errores de Vite que typecheck no ve.
+      - run: pnpm --filter @cufeo/web build
+
+  api:
+    name: tests de apps/api (unit + e2e contra Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Misma versión mayor que docker-compose.yml.
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: cufeo
+          POSTGRES_PASSWORD: cufeo
+          POSTGRES_DB: cufeo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cufeo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # test/global-setup.ts crea y migra `cufeo_test` a partir de esta URL
+      # (la base `cufeo` de arriba solo se usa para conectarse).
+      DATABASE_URL: postgresql://cufeo:cufeo@localhost:5432/cufeo
+      # Valores de mentira: solo tienen que pasar la validación de
+      # env.schema.ts. Ningún test llama a Resend ni al proveedor de
+      # extracción (EMAIL_TRANSPORTE=memoria lo fija test/jest.setup.ts).
+      BETTER_AUTH_SECRET: ci-only-secret-at-least-32-characters-long
+      BETTER_AUTH_URL: http://localhost:3000
+      WEB_ORIGIN: http://localhost:5173
+      RESEND_API_KEY: re_ci_dummy
+      EMAIL_FROM: Cufeo <no-reply@example.com>
+      EMAIL_TRANSPORTE: memoria
+      EXTRACTION_PROVIDER: claude
+      ANTHROPIC_API_KEY: ci-dummy
+      IMAGE_STORAGE_PATH: ${{ runner.temp }}/invoices
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm --filter @cufeo/api prisma:generate
+
+      # apps/api resuelve @cufeo/domain por su "main" (./dist/index.js).
+      - run: pnpm exec turbo run build --filter=@cufeo/domain
+
+      # --runInBand: los e2e comparten una sola base de test.
+      - run: pnpm --filter @cufeo/api exec jest --runInBand

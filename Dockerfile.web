@@ -19,5 +19,15 @@ COPY . .
 RUN pnpm --filter @cufeo/web build
 
 FROM caddy:2-alpine
-COPY --from=build /app/apps/web/dist /srv/web
-COPY Caddyfile /etc/caddy/Caddyfile
+# Caddy corre como usuario sin privilegios. Escuchar en 80/443 requiere la
+# capability NET_BIND_SERVICE en el binario (setcap) — por eso
+# docker-compose.yml NO le pone `no-new-privileges` a este servicio: ese
+# flag anula las capabilities de archivo.
+RUN apk add --no-cache libcap \
+    && setcap cap_net_bind_service=+ep /usr/bin/caddy \
+    && addgroup -S caddy && adduser -S -G caddy -H -s /sbin/nologin caddy \
+    && mkdir -p /data/caddy /config/caddy \
+    && chown -R caddy:caddy /data /config
+COPY --from=build --chown=caddy:caddy /app/apps/web/dist /srv/web
+COPY --chown=caddy:caddy Caddyfile /etc/caddy/Caddyfile
+USER caddy

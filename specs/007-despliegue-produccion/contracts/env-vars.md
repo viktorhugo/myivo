@@ -26,14 +26,18 @@ Sigue el mismo estilo que las variables ya existentes (`extractionProviderSchema
 |---|---|---|---|
 | `APP_DOMAIN` | dominio | *(ya existe, hoy `localhost`)* | Caddy — dominio público real. |
 | `CADDY_ACME_EMAIL` | email | *(ya existe)* | Caddy — contacto para el certificado TLS. |
-| `MYIVO_BACKUP_RETENCION_DIAS` | entero | `14` *(ya existe)* | FR-019 — sin cambio, se reutiliza. |
-| `MYIVO_BACKUP_ENCRYPTION_KEY` | string (llave `age`) | — (obligatoria para que el respaldo salga cifrado) | FR-018/FR-018a. **MUST** también guardarse manualmente en el gestor de contraseñas del usuario (paso del quickstart, no automatizable) — nunca vive solo aquí. |
-| `MYIVO_BACKUP_REMOTE` | string (remoto `rclone`, p. ej. `b2:cufeo-backups/produccion`) | — (obligatoria) | FR-018 — destino externo del respaldo cifrado. |
+| `CUFEO_BACKUP_RETENCION_DIAS` | entero | `14` | FR-019 — retención local. |
+| `CUFEO_BACKUP_RETENCION_REMOTA_DIAS` | entero | igual a la local | FR-019 — retención en el remoto (`rclone delete --min-age`); `0` desactiva la poda. |
+| `CUFEO_BACKUP_RECIPIENT` | string (llave **pública** `age`, `age1...`) | — (obligatoria) | FR-018/FR-018a. Solo cifra. La llave **privada** NO va en este archivo: se guarda en el gestor de contraseñas del usuario y se pasa a `restore.sh --identidad` solo al restaurar. |
+| `CUFEO_BACKUP_REMOTE` | string (remoto `rclone`, p. ej. `b2:cufeo-backups/produccion`) | — (obligatoria) | FR-018 — destino externo del respaldo cifrado. |
+| `CUFEO_COMPOSE` | string | `docker compose` | Comando de compose que usan los scripts (`podman compose` en una máquina con Podman). |
 
-`MYIVO_BACKUP_ENCRYPTION_KEY`/`MYIVO_BACKUP_REMOTE` sin valor: el script de respaldo MUST fallar de inmediato con un mensaje claro (mismo patrón que ya usa para un dump vacío), nunca completar "a medias" subiendo un archivo sin cifrar.
+`CUFEO_BACKUP_RECIPIENT`/`CUFEO_BACKUP_REMOTE` sin valor: el script de respaldo MUST fallar de inmediato con un mensaje claro (mismo patrón que ya usa para un dump vacío), nunca completar "a medias" subiendo un archivo sin cifrar.
+
+**Renombrado 2026-11-07** (`odd/tasks/mejoras-auditoria-integral.md` S8/S34): los nombres `MYIVO_BACKUP_RETENCION_DIAS`, `MYIVO_BACKUP_REMOTE` y `MYIVO_BACKUP_DIR` siguen funcionando como fallback. `MYIVO_BACKUP_ENCRYPTION_KEY` (la llave privada en el servidor) queda solo como transición: `backup-db.sh` deriva la pública de ella y avisa; hay que reemplazarla por `CUFEO_BACKUP_RECIPIENT` y sacar la privada del servidor.
 
 ## Reglas
 
 - Ninguna variable de esta tabla se versiona (`.env` ya está en `.gitignore`; `.env.example` se actualiza con los nombres y un valor de ejemplo, nunca un secreto real — mismo patrón ya usado en todo el `.env.example` existente).
 - `FR-005`: agregar estas variables a `baseEnvSchema`/`superRefine` en `env.schema.ts` para que falten con el mismo error claro que ya producen `BETTER_AUTH_SECRET`/`RESEND_API_KEY` hoy — no una ruta de validación aparte.
-- `FR-028`: ningún log ni respuesta de error MUST incluir el valor de `MYIVO_BACKUP_ENCRYPTION_KEY` ni de ninguna variable existente marcada como secreto (`*_SECRET`, `*_API_KEY`, `*_CLIENT_SECRET`, `DATABASE_URL`).
+- `FR-028`: ningún log ni respuesta de error MUST incluir el valor de una llave privada de `age` ni de ninguna variable existente marcada como secreto (`*_SECRET`, `*_API_KEY`, `*_CLIENT_SECRET`, `DATABASE_URL`).

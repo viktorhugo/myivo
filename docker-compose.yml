@@ -56,6 +56,30 @@ services:
       - cufeo_internal
     # Sin `ports:` — nunca expuesta directamente al host, solo alcanzable por
     # `caddy` a través de `cufeo_internal` (mismo criterio que la BD, FR-004).
+    #
+    # Variables opcionales como SENTRY_DSN o EMAIL_TRANSPORTE van en
+    # apps/api/.env (env_file): declararlas acá en `environment:` las pisaría
+    # con vacío cuando no estén en el .env de la raíz.
+    #
+    # El proceso corre como `node` (Dockerfile.api); sin capabilities extra.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # `restart: unless-stopped` solo reinicia si el proceso muere; esto
+    # detecta además un proceso vivo que no responde o que perdió la BD.
+    # `node -e fetch`: la imagen slim no trae curl. start_period cubre las
+    # migraciones de docker-entrypoint.sh.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then((r) => r.json()).then((b) => process.exit(b.baseDeDatos === 'ok' ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
 
   caddy:
     build:
@@ -63,7 +87,15 @@ services:
       dockerfile: Dockerfile.web
     restart: unless-stopped
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    # Corre como usuario `caddy` (Dockerfile.web): solo necesita poder
+    # escuchar en 80/443. Sin `no-new-privileges`, que anularía esa
+    # capability de archivo.
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
     environment:
       APP_DOMAIN: ${APP_DOMAIN}
       CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL}

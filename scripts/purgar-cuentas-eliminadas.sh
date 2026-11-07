@@ -19,4 +19,7 @@ set -euo pipefail
 DIR_PROYECTO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR_PROYECTO"
 
-docker compose exec -T api pnpm --filter @cufeo/api purgar:cuentas-eliminadas
+# Con Podman: CUFEO_COMPOSE="podman compose" ./scripts/purgar-cuentas-eliminadas.sh
+read -r -a COMPOSE <<<"${CUFEO_COMPOSE:-docker compose}"
+
+"${COMPOSE[@]}" exec -T api pnpm --filter @cufeo/api purgar:cuentas-eliminadas
