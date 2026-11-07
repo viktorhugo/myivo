@@ -1,32 +1,28 @@
 <!--
 SYNC IMPACT REPORT
 ==================
-Version change: 2.2.0 → 2.2.1
-Bump rationale: PATCH — cambio de nombre del producto (MyIvo → Cufeo), decidido por
-el usuario (disponibilidad real de dominio verificada para "Cufeo" en .co/.app; la
-mayoría de nombres candidatos ya tenían el .com ocupado). Es redacción/branding, no
-una redefinición de ningún principio ni de la governance — ninguna garantía,
-obligación ni umbral cambia de contenido.
+Version change: 2.2.1 → 2.3.0
+Bump rationale: MINOR — expansión material de "Flujo de Desarrollo y Puertas de
+Calidad" con tres reglas de proceso nuevas, decididas durante la auditoría integral
+de 2026-11: tamaño de commit (~400 líneas), ninguna tarea se marca [X] sin test, y
+el criterio de qué va en un comentario. Ningún principio I-VIII cambia de contenido
+ni se redefine — es gobernanza de proceso, no una garantía nueva sobre el producto.
 
-Principios modificados: ninguno en sustancia. Todas las menciones literales de
-"MyIvo" en el cuerpo del documento (ninguna fuera del título) pasan a "Cufeo".
+Principios modificados: ninguno en sustancia.
 
-Alcance del rename fuera de esta constitution (para que quede trazado en un solo
-lugar): nombre visible en la UI, bundle ID de iOS (`com.myivo.app` → `com.cufeo.app`,
-capacitor.config.ts + Info.plist + project.pbxproj), issuer de 2FA TOTP (visible en
-apps autenticadoras), asuntos de los correos de aviso de seguridad, README.md,
-política de privacidad, y las menciones en specs/002, specs/007, specs/008,
-specs/009. Deliberadamente SIN tocar: el namespace interno de paquetes pnpm
-(`@myivo/domain`, `@myivo/api`, `@myivo/web`) ni los nombres de variables de entorno
-(p. ej. `MYIVO_BACKUP_ENCRYPTION_KEY`) — son identificadores técnicos internos, no
-branding de cara al usuario, y renombrarlos exigiría que el usuario también
-actualizara su propio `.env` ya configurado; no fue parte de lo pedido.
+Secciones añadidas: tres bullets nuevos en "Flujo de Desarrollo y Puertas de
+Calidad" (tamaño del commit, [X] sin test prohibido, criterio de comentarios).
+Secciones removidas: ninguna.
 
-Principios sin cambios: I-VIII — ninguno depende del nombre del producto.
+Motivación, con evidencia real: specs/AUDITORIA-DOD.md encontró 234 tareas
+marcadas [X] de las cuales 13 no coincidían con el código real (incluidos 2 bugs
+activos), y el review nativo de gentle-ai no pudo procesar NINGÚN commit histórico
+de este repo — ni el más chico, de 388 líneas — por exceder su presupuesto de
+contexto. Las tres reglas nuevas atacan la causa raíz de ambos hallazgos, no el
+síntoma.
 
-Secciones añadidas: ninguna. Secciones removidas: ninguna.
-
-Plantillas dependientes: sin impacto — ninguna cita el nombre del producto.
+Plantillas dependientes: sin impacto — ninguna plantilla de speckit depende del
+tamaño de commit o de la regla de comentarios.
 
 TODOs diferidos: ninguno.
 -->
@@ -211,6 +207,22 @@ y documentados en los artefactos de diseño de la feature correspondiente.
   test unitario en la misma fase que su implementación.
 - **Puerta de implementación** (`/speckit-implement`): ningún cambio se da por terminado
   con tests de dominio en rojo.
+- **Tamaño del commit**: cada commit de trabajo MUST rondar las ~400 líneas cambiadas,
+  con el código, sus tests y su documentación juntos. No es un límite duro — una tarea que
+  naturalmente lo supera no se parte de forma artificial — pero una revisión (humana o de
+  `gentle-ai`) por fuera de ese tamaño deja de ser efectiva: es la evidencia real de
+  `specs/AUDITORIA-DOD.md` (ningún commit histórico de este repo, el más chico de 388
+  líneas, entró en un solo pase del review nativo).
+- **Ninguna tarea se marca `[X]` sin su test**: una tarea de `tasks.md` que implementa o
+  cambia una regla de dominio, un endpoint o un flujo de usuario MUST tener su check
+  verificado contra un test que lo pruebe, no contra la lectura del código. Marcar `[X]`
+  sin esa evidencia es exactamente la causa raíz que `specs/AUDITORIA-DOD.md` encontró y
+  corrigió en 2026-11.
+- **Comentarios**: explican el *por qué* no obvio (una restricción oculta, un workaround,
+  un comportamiento que sorprendería a quien lee) — nunca el *qué*, que ya dicen los
+  nombres. La historia de qué sesión o ticket motivó un cambio va al mensaje de commit o
+  al spec correspondiente, no al comentario, que debe seguir siendo cierto mucho después
+  de que esa historia dejó de importar.
 
 ## Governance
 
@@ -234,4 +246,4 @@ verificar el cumplimiento de los ocho principios. La complejidad se justifica o 
 **Guía de runtime**: cuando existan, `README.md` y `docs/quickstart.md` MUST enlazar este
 documento como fuente de autoridad y MUST NOT duplicar sus reglas, para evitar divergencia.
 
-**Version**: 2.2.1 | **Ratified**: 2026-07-25 | **Last Amended**: 2026-10-30
+**Version**: 2.3.0 | **Ratified**: 2026-07-25 | **Last Amended**: 2026-11-07
