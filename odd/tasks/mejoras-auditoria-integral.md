@@ -63,11 +63,12 @@ Source: the consolidated audit report accepted by the user ("dale como lo sugier
 
 | ID | Specs | Route | Status | Commit |
 |---|---|---|---|---|
-| T1 web-datos | S2, S16, S17, S20, S21, S29 | delegated (parallel, phase 1) | pending | |
-| T2 api-seguridad | S3, S4, S5, S11(api), S14, S28(401/403), S38 | delegated (parallel, phase 1) | pending | |
-| T3 datos-rls | S1, S7, S15, S24, S30, S31, S32, S33 | delegated (parallel, phase 1) | pending | |
-| T4 infra | S6, S8, S9, S10, S34, S35 | delegated (parallel, phase 1) | pending | |
-| T5 pipeline | S12, S13, S23, S37 | delegated (phase 2) | pending | |
+| T1 web-datos | S2, S16, S17, S20, S21, S29 | delegated (parallel, phase 1) | done, reviewed (1 correction) | 3617be2, 1c3489d |
+| T2 api-seguridad | S3, S4, S5, S11(api), S14, S28(401/403), S38(json limit) | delegated (parallel, phase 1) | done, reviewed | 25c6cee |
+| T3 datos-rls | S1, S7, S15, S24, S30, S31, S32, S33 | delegated (parallel, phase 1) | done, reviewed | ca851a6 |
+| T4 infra | S6, S8, S9, S10, S34, S35 | delegated (parallel, phase 1) | done, reviewed (1 correction) | 654acd4, f1fbabb |
+| T10 advisories | 15 non-blocking review findings of ca851a6/25c6cee (see L5) | phase 3 | pending | |
+| T5 pipeline | S12, S13, S23, S37, S38(upload outside tx) | delegated (phase 2) | pending | |
 | T6 web-estructura | S18, S19, S25, S26, S27, S11(web) | delegated (phase 2) | pending | |
 | T7 contratos-errores | S22, S28(domain errors) | delegated (phase 3) | pending | |
 | T8 proceso | S36 | inline (phase 3) | pending | |
@@ -80,3 +81,5 @@ Route evidence: phase-1 units have disjoint edit surfaces and each is several fi
 - L1 (2026-11-06, user): "Jarvis podemos hacer un examen exahustivo de todo lo que se ha hecho las migraciones las correcciones, las implementaciones, las  mejoras, todo mejor dicho / que mejoras propones, que se podra mejorar ? en todos los temas que se manejan en la aplicacion desde la arquitectura, infra, etc todo lo que se te pueda ocurrir"
 - L2 (2026-11-07, user): "dale como lo sugieres que no quede nada por fuera"
 - L3: Order follows the report: S2 first (blocks device testing), then security, then CI. RLS approach decided: transactions switch to a dedicated `cufeo_app` role (`SET LOCAL ROLE`) so RLS is enforced without changing connection credentials; a separate login role for production is noted as a stronger follow-up.
+- L4 (2026-11-07): Phase 1 done. Seam check on the combined tree: `pnpm -r typecheck` ok, `pnpm -r lint` ok, web build ok, domain 70/70, api 89/89 (against `myivo_test`); dev DB users 22 before and after. Native assess: all four commits `high`/`review_due`; user granted review for the four. Deviations: T2 kept `UPLOAD_MAX_FILES_PER_BATCH=100` because specs/007 SC-002 requires an 80-invoice batch (RAM risk solved by disk storage); T4 did not use `pnpm deploy --prod` (prisma CLI and tsx are devDependencies used at runtime); T1/T4 could not write `.env*` files (permission) — `apps/web/.env.example` and the `CUFEO_BACKUP_*` renames in `.env.example` are user actions; iOS swipe-back needs native WKWebView config. T4's Podman build filled the host disk (178 MB free); recovered by removing only T4's images and `fstrim` (13 GB free). Dockerfile.api runtime stage and Dockerfile.web full build remain unverified.
+- L5 (2026-11-07): Native review (user granted all four). ca851a6 and 25c6cee approved and acknowledged. 3617be2 blocker R3-2fa-401-session-expired (a wrong 2FA code read as "session expired") fixed in 1c3489d. 654acd4 blockers R4-api/caddy-volume-ownership (root-owned volumes unwritable after the non-root switch) fixed in f1fbabb with a one-shot `permisos-volumenes` service; both corrections passed the targeted validator and were acknowledged. Reviews needed `claude` on PATH (`$HOME/.claude/local`) and to run from each review worktree. Advisories to address later (location only): purga-cuentas.service.ts:78 and :31; migration 20261107110000:21 (x2); factura.repository.ts:59-60 and :330-332; aislar-por-usuario.ts:38; duplicate-matching.service.ts:178-180; jest.config.js:30; auth.ts:57-58 and :135-137; enviador-correo.ts:53-55; filtro-archivos-factura.ts:8; env.schema.ts:70; notificaciones.service.ts:17. Podman cannot create new containers since the disk-full event (overlay input/output error); the ownership probe of f1fbabb is pending until Podman's VM storage is repaired (user action: `podman machine stop && podman machine start`, which restarts running containers).
