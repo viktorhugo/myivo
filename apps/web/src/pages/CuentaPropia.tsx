@@ -358,7 +358,18 @@ export default function CuentaPropia({ tema, onVolver }: { tema: TemaResuelto; o
                 value={codigoVerificacion2FA}
                 onChange={(e) => setCodigoVerificacion2FA(e.target.value)}
                 required
-                style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 4, fontFamily: 'var(--font-body)' }}
+                // fontSize 16 explícito: sin esto hereda el tamaño ambiente,
+                // que puede quedar por debajo de 16px y disparar el zoom
+                // automático de WebKit al enfocar — mismo criterio que
+                // .campo-texto en tokens.css.
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  marginTop: 4,
+                  fontFamily: 'var(--font-body)',
+                  fontSize: 16,
+                }}
               />
               {error2FA && (
                 <p role="alert" style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--color-estado-fallida-fg)' }}>

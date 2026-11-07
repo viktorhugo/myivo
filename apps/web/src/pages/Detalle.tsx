@@ -263,7 +263,9 @@ function EditorCampo({
     width: '100%',
     boxSizing: 'border-box' as const,
     fontFamily: 'var(--font-body)',
-    fontSize: 14,
+    // 16px, no 14px: por debajo de eso WebKit hace zoom automático al enfocar
+    // el input/select en iOS — mismo criterio que .campo-texto en tokens.css.
+    fontSize: 16,
     color: 'var(--color-text)',
     background: 'transparent',
     border: '1px solid var(--color-accent)',
