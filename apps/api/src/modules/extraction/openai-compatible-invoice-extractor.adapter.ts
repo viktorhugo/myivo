@@ -8,7 +8,7 @@ import {
   EXTRACTION_USER_MESSAGE,
   parsearJsonDeRespuesta,
 } from './extraction-prompt';
-import { decodificarImagen } from './image-decoder';
+import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION } from './extraction-adapter-shared';
 
 /**
  * Adaptador genérico de `InvoiceExtractor` para proveedores que exponen una
@@ -57,11 +57,6 @@ const PRESETS: Partial<Record<ExtractionProvider, PresetProveedorCompatible>> = 
 // Terceros que clonan la API de OpenAI suelen replicar la forma estable de
 // hace tiempo (max_tokens), no necesariamente el rename reciente de OpenAI
 // (max_completion_tokens) — más compatible para este adaptador genérico.
-// Generoso a propósito — ver claude-invoice-extractor.adapter.ts sobre por
-// qué el presupuesto de tokens debe cubrir razonamiento interno + un arreglo
-// de ítems potencialmente largo.
-const MAX_TOKENS_SALIDA = 16384;
-
 @Injectable()
 export class OpenAICompatibleInvoiceExtractorAdapter implements InvoiceExtractor {
   private readonly client: OpenAI;
@@ -84,11 +79,11 @@ export class OpenAICompatibleInvoiceExtractorAdapter implements InvoiceExtractor
   }
 
   async extract(image: Buffer): Promise<ExtractedInvoiceData> {
-    const jpeg = await (await decodificarImagen(image)).jpeg().toBuffer();
+    const jpeg = await decodificarImagenAJpeg(image);
 
     const completion = await this.client.chat.completions.create({
       model: this.modelo,
-      max_tokens: MAX_TOKENS_SALIDA,
+      max_tokens: MAX_TOKENS_EXTRACCION,
       messages: [
         { role: 'system', content: EXTRACTION_SYSTEM_PROMPT_CON_SCHEMA },
         {

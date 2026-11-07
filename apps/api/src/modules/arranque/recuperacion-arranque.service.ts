@@ -2,16 +2,21 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectTransaction, TransactionHost } from '@nestjs-cls/transactional';
 import type { PrismaClient } from '@prisma/client';
 import { aislarPorUsuario, type PrismaTransactionalAdapter } from '../auth/aislar-por-usuario';
-import { FacturaRepository } from '../invoices/factura.repository';
+import { ExtractionQueueService } from '../extraction/extraction-queue.service';
 
 /**
  * US4 (specs/007-despliegue-produccion, FR-015/FR-016): al arrancar, ninguna
- * factura debe quedar indefinidamente en `procesando` por una interrupción
- * previa (reinicio, redespliegue, caída). Reutiliza exclusivamente la
- * transición `procesando -> fallida` ya definida en la máquina de estados
- * (packages/domain/src/state-machine/factura-estado.ts) — la misma que usa
- * el propio `catch` de ExtractionProcessor.procesar() ante cualquier error;
- * cero transiciones nuevas.
+ * factura debe quedar indefinidamente atascada por una interrupción previa
+ * (reinicio, redespliegue, caída).
+ *
+ * Auditoría S12: antes esto marcaba `procesando -> fallida` directo — con la
+ * cola persistente (extraction-queue.service.ts) el trabajo real no se
+ * perdió, solo el proceso que lo estaba corriendo; lo correcto es reencolarlo
+ * para que se reintente, no darlo por perdido. Cubre `recibida` además de
+ * `procesando`: una factura puede quedar en `recibida` si el proceso murió
+ * entre crearla y encolar su extracción (invoices.controller.ts). Si la
+ * extracción vuelve a fallar de verdad, `ExtractionProcessor.procesar()` la
+ * deja en `fallida` igual que siempre — esto no cambia ese camino.
  *
  * `usuarios` no tiene RLS (data-model.md § Aislamiento a dos capas, solo
  * `facturas` y sus dependientes lo tienen) — listarlos es una lectura
@@ -25,7 +30,7 @@ export class RecuperacionArranqueService implements OnApplicationBootstrap {
 
   constructor(
     @InjectTransaction() private readonly prisma: PrismaClient,
-    private readonly facturaRepository: FacturaRepository,
+    private readonly extractionQueue: ExtractionQueueService,
     private readonly txHost: TransactionHost<PrismaTransactionalAdapter>,
   ) {}
 
@@ -49,15 +54,13 @@ export class RecuperacionArranqueService implements OnApplicationBootstrap {
   private async recuperarFacturasDeUsuario(usuarioId: string): Promise<void> {
     const atascadas = await aislarPorUsuario(this.txHost, usuarioId, () =>
       this.prisma.factura.findMany({
-        where: { usuarioId, estado: 'procesando', eliminadaEn: null },
-        select: { id: true },
+        where: { usuarioId, estado: { in: ['recibida', 'procesando'] }, eliminadaEn: null },
+        select: { id: true, estado: true },
       }),
     );
 
-    for (const { id: facturaId } of atascadas) {
-      await aislarPorUsuario(this.txHost, usuarioId, () =>
-        this.facturaRepository.actualizarEstado(facturaId, usuarioId, 'fallida'),
-      );
+    for (const { id: facturaId, estado } of atascadas) {
+      await this.extractionQueue.encolar(facturaId, usuarioId);
 
       // FR-016: registro estructurado del evento de recuperación —
       // data-model.md § Evento de recuperación al arranque. Es log, no una
@@ -67,8 +70,8 @@ export class RecuperacionArranqueService implements OnApplicationBootstrap {
         evento: 'recuperacion_arranque',
         facturaId,
         usuarioId,
-        estadoOrigen: 'procesando',
-        estadoDestino: 'fallida',
+        estadoOrigen: estado,
+        accion: 'reencolada',
       });
     }
   }

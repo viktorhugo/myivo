@@ -9,6 +9,7 @@ import { GeminiInvoiceExtractorAdapter } from './gemini-invoice-extractor.adapte
 import { OpenAICompatibleInvoiceExtractorAdapter } from './openai-compatible-invoice-extractor.adapter';
 import { EXTRACTION_CONCURRENCY_LIMITER } from './extraction-concurrency.token';
 import { ExtractionProcessor } from './extraction.processor';
+import { ExtractionQueueService } from './extraction-queue.service';
 import { INVOICE_EXTRACTOR } from './invoice-extractor.token';
 import { crearLimitador, type Limitador } from './limitador-concurrencia';
 
@@ -69,7 +70,8 @@ function crearLimitadorConcurrencia(configService: ConfigService<Env, true>): Li
       inject: [ConfigService],
     },
     ExtractionProcessor,
+    ExtractionQueueService,
   ],
-  exports: [ExtractionProcessor],
+  exports: [ExtractionProcessor, ExtractionQueueService],
 })
 export class ExtractionModule {}

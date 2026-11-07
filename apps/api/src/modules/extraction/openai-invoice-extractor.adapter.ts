@@ -9,7 +9,7 @@ import {
 } from '@cufeo/domain';
 import type { Env } from '../../config/env.schema';
 import { EXTRACTION_SCHEMA_NAME, EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_MESSAGE } from './extraction-prompt';
-import { decodificarImagen } from './image-decoder';
+import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION } from './extraction-adapter-shared';
 
 /**
  * Adaptador de `InvoiceExtractor` sobre OpenAI — research.md § 10.
@@ -18,14 +18,9 @@ import { decodificarImagen } from './image-decoder';
  * Zod del dominio, sin duplicar el contrato por proveedor.
  */
 
-// Generoso a propósito — ver claude-invoice-extractor.adapter.ts: el
-// razonamiento interno del modelo puede consumir varios miles de tokens
-// antes de escribir la respuesta, y una factura real puede tener muchos
-// ítems. No confirmado (todavía) que OpenAI tenga el mismo problema que
-// Claude con salida estructurada estricta + arreglos largos, pero el
-// presupuesto generoso es gratis si no se usa.
-const MAX_TOKENS_SALIDA = 16384;
-
+// No confirmado (todavía) que OpenAI tenga el mismo problema que Claude con
+// salida estructurada estricta + arreglos largos, pero el presupuesto
+// generoso de MAX_TOKENS_EXTRACCION es gratis si no se usa.
 @Injectable()
 export class OpenAIInvoiceExtractorAdapter implements InvoiceExtractor {
   private readonly client: OpenAI;
@@ -37,11 +32,11 @@ export class OpenAIInvoiceExtractorAdapter implements InvoiceExtractor {
   }
 
   async extract(image: Buffer): Promise<ExtractedInvoiceData> {
-    const jpeg = await (await decodificarImagen(image)).jpeg().toBuffer();
+    const jpeg = await decodificarImagenAJpeg(image);
 
     const completion = await this.client.chat.completions.parse({
       model: this.modelo,
-      max_completion_tokens: MAX_TOKENS_SALIDA,
+      max_completion_tokens: MAX_TOKENS_EXTRACCION,
       messages: [
         { role: 'system', content: EXTRACTION_SYSTEM_PROMPT },
         {

@@ -31,12 +31,13 @@ import { esPdf, renderizarPrimeraPagina } from './pdf-decoder';
  * extractor + el decodificador de CUFE, verifica el cuadre monetario, y
  * transiciona el estado según el resultado.
  *
- * Corre fire-and-forget (el controller no espera su resultado, T031) — para
- * cuando termina, la request original que lo despachó (y la transacción de
- * rls-transaction.interceptor.ts que la envolvía) ya terminó hace rato. Por
- * eso abre sus propias transacciones con aislarPorUsuario() en vez de
+ * No lo llama el controller directo (T031) — lo invoca el worker de
+ * `extraction-queue.service.ts` (auditoría S12) al tomar el trabajo de la
+ * cola; para cuando corre, la request HTTP que lo encoló (y la transacción
+ * de rls-transaction.interceptor.ts que la envolvía) ya terminó hace rato.
+ * Por eso abre sus propias transacciones con aislarPorUsuario() en vez de
  * heredar ninguna — specs/006-multi-usuario research.md § 3. En al menos
- * tres puntos separados, no una sola transacción para todo el método: la
+ * cuatro puntos separados, no una sola transacción para todo el método: la
  * transición a `procesando` debe quedar visible (COMMIT) de inmediato, antes
  * de la llamada lenta al proveedor de extracción — si todo fuera una sola
  * transacción, nadie vería "procesando" hasta que la extracción completa
@@ -192,19 +193,29 @@ export class ExtractionProcessor {
           usuarioId,
           necesitaRevision ? 'necesita_revisión' : 'extraída',
         );
+      });
 
-        // Ortogonal a Factura.estado (data-model.md, US5): un fallo aquí nunca
-        // debe tumbar una extracción que sí funcionó (FR-021 — no bloquea el
-        // resto de un lote), por eso tiene su propio try/catch aparte.
+      // Auditoría S13 — fuera de la transacción de arriba, en la suya propia,
+      // DESPUÉS de que esa ya hizo COMMIT: un try/catch de JS no "des-aborta"
+      // una transacción de Postgres — si detectarYRegistrar() fallara dentro
+      // de la misma transacción que guardó el resultado, Postgres la deja
+      // abortada igual (cualquier sentencia que falle tumba el resto de la
+      // transacción), y el COMMIT final deshace también guardarResultadoExtraccion/
+      // registrarExtraccionCruda/actualizarEstado de arriba, pese al catch.
+      // Separarla es lo único que de verdad cumple FR-021 (un fallo acá nunca
+      // tumba una extracción que sí funcionó).
+      if (!datos.múltiplesDocumentos) {
         try {
-          await this.duplicateMatching.detectarYRegistrar(facturaId, usuarioId);
+          await aislarPorUsuario(this.txHost, usuarioId, () =>
+            this.duplicateMatching.detectarYRegistrar(facturaId, usuarioId),
+          );
         } catch (errorDuplicados) {
           this.logger.error(
             `Detección de duplicados falló para factura ${facturaId}`,
             errorDuplicados instanceof Error ? errorDuplicados.stack : String(errorDuplicados),
           );
         }
-      });
+      }
     } catch (error) {
       this.logger.error(
         `Extracción fallida para factura ${facturaId}`,

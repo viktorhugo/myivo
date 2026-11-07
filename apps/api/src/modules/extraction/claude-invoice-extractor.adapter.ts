@@ -8,7 +8,7 @@ import {
   EXTRACTION_USER_MESSAGE,
   parsearJsonDeRespuesta,
 } from './extraction-prompt';
-import { decodificarImagen } from './image-decoder';
+import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION } from './extraction-adapter-shared';
 
 /**
  * Adaptador de `InvoiceExtractor` sobre Claude API — research.md § 3 y § 10.
@@ -30,11 +30,6 @@ import { decodificarImagen } from './image-decoder';
  * partir de la segunda llamada.
  */
 
-// Generoso a propósito: el "thinking" adaptativo de Sonnet 5 puede consumir
-// varios miles de tokens antes de escribir la respuesta (verificado: hasta
-// ~7700 en una sola llamada), y una factura real puede tener muchos ítems.
-const MAX_TOKENS_SALIDA = 16384;
-
 @Injectable()
 export class ClaudeInvoiceExtractorAdapter implements InvoiceExtractor {
   private readonly client: Anthropic;
@@ -50,11 +45,11 @@ export class ClaudeInvoiceExtractorAdapter implements InvoiceExtractor {
     // JPEG, el formato que se envía a la API. El archivo original en disco
     // nunca se toca (constitution Principio I) — esto es solo el buffer en
     // memoria que viaja hacia Claude.
-    const jpeg = await (await decodificarImagen(image)).jpeg().toBuffer();
+    const jpeg = await decodificarImagenAJpeg(image);
 
     const mensaje = await this.client.messages.create({
       model: this.modelo,
-      max_tokens: MAX_TOKENS_SALIDA,
+      max_tokens: MAX_TOKENS_EXTRACCION,
       system: [
         {
           type: 'text',

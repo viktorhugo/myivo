@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { extractedInvoiceDataSchema, type ExtractedInvoiceData, type InvoiceExtractor } from '@cufeo/domain';
 import type { Env } from '../../config/env.schema';
 import { EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_MESSAGE, parsearJsonDeRespuesta } from './extraction-prompt';
-import { decodificarImagen } from './image-decoder';
+import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION } from './extraction-adapter-shared';
 
 /**
  * Adaptador de `InvoiceExtractor` sobre Google Gemini — research.md § 10.
@@ -20,12 +20,6 @@ import { decodificarImagen } from './image-decoder';
 
 const RESPONSE_JSON_SCHEMA = z.toJSONSchema(extractedInvoiceDataSchema);
 
-// Generoso a propósito — ver claude-invoice-extractor.adapter.ts: el
-// razonamiento interno del modelo puede consumir varios miles de tokens
-// antes de escribir la respuesta, y una factura real puede tener muchos
-// ítems.
-const MAX_OUTPUT_TOKENS = 16384;
-
 @Injectable()
 export class GeminiInvoiceExtractorAdapter implements InvoiceExtractor {
   private readonly client: GoogleGenAI;
@@ -37,7 +31,7 @@ export class GeminiInvoiceExtractorAdapter implements InvoiceExtractor {
   }
 
   async extract(image: Buffer): Promise<ExtractedInvoiceData> {
-    const jpeg = await (await decodificarImagen(image)).jpeg().toBuffer();
+    const jpeg = await decodificarImagenAJpeg(image);
 
     const response = await this.client.models.generateContent({
       model: this.modelo,
@@ -49,7 +43,7 @@ export class GeminiInvoiceExtractorAdapter implements InvoiceExtractor {
         systemInstruction: EXTRACTION_SYSTEM_PROMPT,
         responseMimeType: 'application/json',
         responseJsonSchema: RESPONSE_JSON_SCHEMA,
-        maxOutputTokens: MAX_OUTPUT_TOKENS,
+        maxOutputTokens: MAX_TOKENS_EXTRACCION,
       },
     });
 

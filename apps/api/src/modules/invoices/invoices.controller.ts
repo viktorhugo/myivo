@@ -23,7 +23,7 @@ import { mimeTypeDeArchivo } from '../../common/mime';
 import { SessionUsuarioGuard } from '../auth/guards/session-usuario.guard';
 import { UsuarioId } from '../auth/usuario-id.decorator';
 import { UsuarioService } from '../auth/usuario.service';
-import { ExtractionProcessor } from '../extraction/extraction.processor';
+import { ExtractionQueueService } from '../extraction/extraction-queue.service';
 import { corregirCamposSchema, normalizarCorrecciones } from './dto/corregir-campos.dto';
 import { filtrarFacturasSchema } from './dto/filtrar-facturas.dto';
 import { resolverDuplicadoSchema } from './dto/resolver-duplicado.dto';
@@ -45,7 +45,7 @@ export class InvoicesController {
   constructor(
     private readonly facturaRepository: FacturaRepository,
     private readonly fileStorage: FileStorageService,
-    private readonly extractionProcessor: ExtractionProcessor,
+    private readonly extractionQueue: ExtractionQueueService,
     private readonly duplicateMatching: DuplicateMatchingService,
     private readonly imagenWeb: ImagenWebService,
     private readonly usuarioService: UsuarioService,
@@ -54,8 +54,19 @@ export class InvoicesController {
   /**
    * Guarda cada imagen de inmediato y crea una Factura en `recibida` por
    * archivo, de forma independiente entre sí (FR-001/FR-002/FR-003). La
-   * extracción (US2) se despacha de inmediato pero SIN esperar su resultado
-   * — un fallo de extracción posterior nunca afecta esta respuesta.
+   * extracción (US2, auditoría S12) se encola de inmediato pero SIN esperar
+   * su resultado — un fallo de extracción posterior nunca afecta esta
+   * respuesta.
+   *
+   * Auditoría S38 (parcial — ver odd/tasks/mejoras-auditoria-integral.md L
+   * de T5): todas las copias a disco corren primero, en paralelo, ANTES de
+   * tocar la base — antes se intercalaba copia+insert por archivo, lo que
+   * alargaba sin necesidad cuánto tiempo cada copia lenta pasaba dentro de
+   * la transacción de rls-transaction.interceptor.ts (que envuelve todo el
+   * request, archivo-fuera-de-surface para T5 — no se puede excluir esta
+   * ruta de esa transacción desde acá). Esto no elimina el problema de raíz,
+   * lo acota: copias en paralelo en vez de secuenciales, y sin round-trips a
+   * Postgres intercalados entre cada una.
    */
   @Post()
   @UseGuards(ThrottlerGuard)
@@ -69,19 +80,26 @@ export class InvoicesController {
     }
 
     try {
-      const facturas: Factura[] = [];
-      for (const file of files) {
-        const ruta = await this.fileStorage.guardarOriginalDesdeArchivo(file.originalname, file.path);
-        const factura = await this.facturaRepository.crear(ruta, usuarioId);
-        facturas.push(factura);
+      const rutas = await Promise.all(
+        files.map((file) => this.fileStorage.guardarOriginalDesdeArchivo(file.originalname, file.path)),
+      );
 
-        this.extractionProcessor.procesar(factura.id, usuarioId).catch((error: unknown) => {
-          this.logger.error(
-            `Despacho de extracción falló para factura ${factura.id}`,
-            error instanceof Error ? error.stack : String(error),
-          );
-        });
+      const facturas: Factura[] = [];
+      for (const ruta of rutas) {
+        facturas.push(await this.facturaRepository.crear(ruta, usuarioId));
       }
+
+      await Promise.all(
+        facturas.map((factura) =>
+          this.extractionQueue.encolar(factura.id, usuarioId).catch((error: unknown) => {
+            this.logger.error(
+              `Encolar extracción falló para factura ${factura.id}`,
+              error instanceof Error ? error.stack : String(error),
+            );
+          }),
+        ),
+      );
+
       return facturas;
     } finally {
       // Multer's temp copies are never the stored original; drop them even on failure.
@@ -222,12 +240,14 @@ export class InvoicesController {
 
     const enProceso = await this.facturaRepository.actualizarEstado(id, usuarioId, 'procesando');
 
-    this.extractionProcessor.procesar(id, usuarioId).catch((error: unknown) => {
+    try {
+      await this.extractionQueue.encolar(id, usuarioId);
+    } catch (error) {
       this.logger.error(
-        `Reintento de extracción falló para factura ${id}`,
+        `Encolar reintento de extracción falló para factura ${id}`,
         error instanceof Error ? error.stack : String(error),
       );
-    });
+    }
 
     return enProceso;
   }
