@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectTransaction } from '@nestjs-cls/transactional';
 import {
+  TransicionEstadoInvalidaError,
   evaluarElegibilidad2026,
   medioPagoSchema,
   tipoDocumentoSchema,
@@ -449,14 +450,27 @@ export class FacturaRepository {
     }));
   }
 
-  /** Valida la transición contra la máquina de estados antes de persistir. */
+  /**
+   * Valida la transición contra la máquina de estados antes de persistir.
+   * Antes lanzaba un `Error` genérico, que `GlobalExceptionFilter` solo sabe
+   * mapear a 500 — con las excepciones de Nest tipadas de abajo, 404/409 le
+   * llegan al cliente sin tocar el filtro (`HttpException` ya hace ese
+   * mapeo).
+   */
   async actualizarEstado(id: string, usuarioId: string, nuevoEstado: FacturaEstado): Promise<Factura> {
     const actual = await this.obtenerPorId(id, usuarioId);
     if (!actual) {
-      throw new Error(`Factura ${id} no encontrada`);
+      throw new NotFoundException(`Factura ${id} no encontrada`);
     }
 
-    transicionar(actual.estado, nuevoEstado);
+    try {
+      transicionar(actual.estado, nuevoEstado);
+    } catch (error) {
+      if (error instanceof TransicionEstadoInvalidaError) {
+        throw new ConflictException(error.message);
+      }
+      throw error;
+    }
 
     const fila = await this.prisma.factura.update({
       where: { id },

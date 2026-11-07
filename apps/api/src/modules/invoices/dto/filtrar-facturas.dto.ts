@@ -1,14 +1,8 @@
 import { z } from 'zod';
-import { tipoDocumentoSchema } from '@cufeo/domain';
+import { ESTADOS_FACTURA, tipoDocumentoSchema } from '@cufeo/domain';
 
-const facturaEstadoSchema = z.enum([
-  'recibida',
-  'procesando',
-  'extraída',
-  'necesita_revisión',
-  'fallida',
-  'varias_facturas',
-]);
+/** Built from the domain's own state list so this can never drift from it again (the `varias_facturas` filter bug). */
+const facturaEstadoSchema = z.enum(ESTADOS_FACTURA);
 
 /**
  * Filtros de `GET /invoices` (FR-022, contracts/api.md) — todos opcionales y

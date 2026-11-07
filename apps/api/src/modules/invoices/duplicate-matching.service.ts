@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectTransaction } from '@nestjs-cls/transactional';
 import { esDuplicadoExactoPorCufe, type Factura, type MarcaPosibleDuplicado } from '@cufeo/domain';
 import type { PrismaClient } from '@prisma/client';
@@ -239,7 +239,10 @@ export class DuplicateMatchingService {
       throw new NotFoundException(`Marca de duplicado ${marcaId} no encontrada`);
     }
     if (marca.estado !== 'pendiente_confirmacion') {
-      throw new NotFoundException(`La marca ${marcaId} ya fue resuelta`);
+      // La marca existe — es un conflicto de estado, no "no encontrada"
+      // (mismo criterio que CuentaEliminacionService para una eliminación
+      // ya programada).
+      throw new ConflictException(`La marca ${marcaId} ya fue resuelta`);
     }
 
     if (resolucion === 'duplicado') {

@@ -23,6 +23,14 @@ const TRANSICIONES_PERMITIDAS: Readonly<Record<FacturaEstado, readonly FacturaEs
   varias_facturas: [],
 };
 
+/**
+ * Every valid `FacturaEstado`, derived from `TRANSICIONES_PERMITIDAS`'s own
+ * keys so it can never drift from the state machine — a value added to the
+ * `FacturaEstado` union without a matching key here fails to compile.
+ * The web and api filters both build their enum from this single source.
+ */
+export const ESTADOS_FACTURA = Object.keys(TRANSICIONES_PERMITIDAS) as readonly FacturaEstado[];
+
 export class TransicionEstadoInvalidaError extends Error {
   constructor(
     public readonly desde: FacturaEstado,
