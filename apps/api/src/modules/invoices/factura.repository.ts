@@ -17,6 +17,7 @@ import {
   type TipoDocumento,
 } from '@cufeo/domain';
 import { Prisma } from '@prisma/client';
+import { z } from 'zod';
 import type {
   Factura as FacturaPrisma,
   FacturaEstado as FacturaEstadoPrisma,
@@ -44,10 +45,19 @@ const ESTADO_A_PRISMA: Record<FacturaEstado, FacturaEstadoPrisma> = {
   varias_facturas: 'varias_facturas',
 };
 
-interface ArchivoDerivadoJson {
-  ruta: string;
-  tipoTransformacion: string;
-  creadoEn: string;
+const archivosDerivadosJsonSchema = z.array(
+  z.object({
+    ruta: z.string(),
+    tipoTransformacion: z.string(),
+    creadoEn: z.string(),
+  }),
+);
+
+type ArchivoDerivadoJson = z.infer<typeof archivosDerivadosJsonSchema>[number];
+
+/** `derivados` is a JSON column: validate its shape instead of trusting a cast. */
+export function parsearDerivadosJson(valor: Prisma.JsonValue): ArchivoDerivadoJson[] {
+  return archivosDerivadosJsonSchema.parse(valor);
 }
 
 /**
@@ -64,8 +74,7 @@ function centavosANumero(valor: bigint | null): number | null {
 
 /** Exportado para reutilizar en DuplicateMatchingService (mapea las facturas candidatas embebidas). */
 export function aDominio(fila: FacturaPrisma): Factura {
-  const derivadosJson = fila.derivados as unknown as ArchivoDerivadoJson[];
-  const derivados: ArchivoDerivado[] = derivadosJson.map((derivado) => ({
+  const derivados: ArchivoDerivado[] = parsearDerivadosJson(fila.derivados).map((derivado) => ({
     ...derivado,
     creadoEn: new Date(derivado.creadoEn),
   }));
@@ -314,16 +323,20 @@ export class FacturaRepository {
 
   /**
    * Añade un archivo derivado al registro (constitution Principio I: el
-   * derivado se vincula al original, nunca lo reemplaza). Se lee y reescribe
-   * la lista completa porque `derivados` es una columna JSON, no una tabla.
+   * derivado se vincula al original, nunca lo reemplaza). `derivados` is a JSON
+   * column rewritten as a whole, so the row is locked first: two concurrent
+   * writers would otherwise each read the old list and one would be lost.
    */
   async registrarDerivado(id: string, usuarioId: string, derivado: ArchivoDerivado): Promise<void> {
-    const fila = await this.prisma.factura.findFirst({ where: { id, usuarioId } });
+    const filas = await this.prisma.$queryRaw<{ derivados: Prisma.JsonValue }[]>`
+      SELECT derivados FROM facturas WHERE id = ${id} AND "usuarioId" = ${usuarioId} FOR UPDATE
+    `;
+    const fila = filas[0];
     if (!fila) {
       return;
     }
 
-    const existentes = fila.derivados as unknown as ArchivoDerivadoJson[];
+    const existentes = parsearDerivadosJson(fila.derivados);
     const sinEseTipo = existentes.filter(
       (existente) => existente.tipoTransformacion !== derivado.tipoTransformacion,
     );
@@ -338,7 +351,7 @@ export class FacturaRepository {
 
     await this.prisma.factura.update({
       where: { id },
-      data: { derivados: actualizados as unknown as Prisma.InputJsonValue },
+      data: { derivados: actualizados },
     });
   }
 
@@ -542,7 +555,8 @@ export class FacturaRepository {
       throw new BadRequestException(`Campo no corregible: "${campo}"`);
     }
 
-    const actual = await this.prisma.factura.findFirst({ where: { id: facturaId, usuarioId } });
+    // A soft-deleted invoice is "not found" for every write, same as for reads (FR-009).
+    const actual = await this.prisma.factura.findFirst({ where: { id: facturaId, usuarioId, eliminadaEn: null } });
     if (!actual) {
       throw new NotFoundException(`Factura ${facturaId} no encontrada`);
     }

@@ -165,20 +165,19 @@ export class DuplicateMatchingService {
     metodoDeteccion: 'cufe_exacto' | 'comercio_fecha_total_similar',
     estado: 'duplicado_confirmado' | 'pendiente_confirmacion',
   ): Promise<void> {
-    const yaExiste = await this.prisma.marcaPosibleDuplicado.findFirst({
-      where: {
-        OR: [
-          { facturaOriginalId, facturaCandidataId },
-          { facturaOriginalId: facturaCandidataId, facturaCandidataId: facturaOriginalId },
-        ],
-      },
+    // The unique index only covers this exact order; the reverse pair is still checked here.
+    const parInvertido = await this.prisma.marcaPosibleDuplicado.findFirst({
+      where: { facturaOriginalId: facturaCandidataId, facturaCandidataId: facturaOriginalId },
     });
-    if (yaExiste) {
+    if (parInvertido) {
       return;
     }
 
-    await this.prisma.marcaPosibleDuplicado.create({
-      data: { facturaOriginalId, facturaCandidataId, metodoDeteccion, estado },
+    // ON CONFLICT DO NOTHING: a concurrent insert of the same pair is a no-op
+    // instead of a unique violation that would abort the whole transaction.
+    await this.prisma.marcaPosibleDuplicado.createMany({
+      data: [{ facturaOriginalId, facturaCandidataId, metodoDeteccion, estado }],
+      skipDuplicates: true,
     });
   }
 

@@ -11,8 +11,9 @@ module.exports = {
     '<rootDir>/test/**/*.e2e-spec.ts',
     '<rootDir>/src/**/*.spec.ts',
   ],
-  // Fija BETTER_AUTH_URL antes de que ConfigModule (dotenv) lea `.env` — ver
-  // el comentario en test/jest.setup.ts.
+  // Creates and migrates the `<db>_test` database once per run.
+  globalSetup: '<rootDir>/test/global-setup.ts',
+  // Points tests at `<db>_test` and fixes env before ConfigModule reads `.env`.
   setupFiles: ['<rootDir>/test/jest.setup.ts'],
   // better-auth (y better-call, del que depende) se publican solo como ESM
   // (.mjs, sin build CJS) — Jest en modo CommonJS no puede requerirlos tal
@@ -22,13 +23,11 @@ module.exports = {
   // node_modules — enumerar a mano cada paquete ESM transitivo de
   // better-auth sería fácil de romper con la próxima actualización.
   transform: {
-    // isolatedModules: tsconfig.base.json usa "module": "NodeNext" (kind
-    // híbrido) — ts-jest lo transpila archivo por archivo sin este flag y
-    // no resuelve bien ciertos tipos entre archivos (p. ej. namespace
-    // mergeado de `sharp`). No pierde cobertura real: el type-check
-    // completo ya lo hace `pnpm typecheck` (tsc -p, programa completo)
-    // como paso aparte, igual que en T021.
-    '^.+\\.tsx?$': ['ts-jest', { isolatedModules: true }],
+    // tsconfig.spec.json sets isolatedModules (file-by-file transpile): with
+    // "module": "NodeNext" a full program fails to resolve some cross-file
+    // types (e.g. sharp's merged namespace). Full type-checking stays in
+    // `pnpm typecheck`.
+    '^.+\\.tsx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
     '^.+\\.m?jsx?$': 'babel-jest',
   },
   transformIgnorePatterns: [],

@@ -93,6 +93,7 @@ model Session {
   updatedAt DateTime @updatedAt
 
   @@unique([token])
+  @@index([userId])
   @@map("sesiones")
 }
 
@@ -113,6 +114,7 @@ model Account {
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
+  @@index([userId])
   @@map("cuentas_auth")
 }
 
@@ -228,15 +230,12 @@ model Factura {
   /// Soft-delete (constitution Principio I / FR-009): ortogonal a `estado`, nunca purgado. No nulo = excluido de toda lectura por defecto.
   eliminadaEn DateTime?
 
-  // US7 (specs/007-despliegue-produccion, FR-025/FR-026): hasta esta migración
-  // `facturas` no tenía ningún índice más allá de la llave primaria — cada
-  // listado/filtro y cada búsqueda de duplicado exacto por CUFE escaneaba la
-  // tabla entera (research.md § 9, verificado leyendo las 10 migraciones
-  // previas). Un tercer índice GIN trgm sobre `comercioNombreNormalizado`
-  // (para la coincidencia difusa de duplicate-matching.service.ts) se agrega
-  // a mano en la migración — Prisma no modela `USING gin (... gin_trgm_ops)`.
+  // US7 (specs/007-despliegue-produccion, FR-025/FR-026). The trigram index
+  // must be declared here: when it lived only in hand-written SQL, `prisma
+  // migrate dev` treated it as drift and silently dropped it.
   @@index([usuarioId, eliminadaEn, fechaHoraCompra])
   @@index([usuarioId, cufe])
+  @@index([comercioNombreNormalizado(ops: raw("gin_trgm_ops"))], type: Gin, map: "facturas_comercioNombreNormalizado_trgm_idx")
   @@map("facturas")
 }
 
@@ -252,6 +251,7 @@ model ItemFactura {
   valorTotalCentavos    BigInt?
   nivelConfianza        Float   @default(0)
 
+  @@index([facturaId])
   @@map("items_factura")
 }
 
@@ -268,6 +268,7 @@ model CorreccionManual {
 
   corregidoEn DateTime @default(now())
 
+  @@index([facturaId])
   @@map("correcciones_manuales")
 }
 
@@ -285,6 +286,7 @@ model ExtraccionCruda {
 
   creadaEn DateTime @default(now())
 
+  @@index([facturaId])
   @@map("extracciones_crudas")
 }
 
@@ -316,6 +318,8 @@ model MarcaPosibleDuplicado {
 
   creadaEn DateTime @default(now())
 
+  @@unique([facturaOriginalId, facturaCandidataId], map: "marcas_posible_duplicado_par_key")
+  @@index([facturaCandidataId])
   @@map("marcas_posible_duplicado")
 }
 
@@ -357,5 +361,6 @@ model ValidacionDian {
 
   creadaEn DateTime @default(now())
 
+  @@index([facturaId])
   @@map("validaciones_dian")
 }

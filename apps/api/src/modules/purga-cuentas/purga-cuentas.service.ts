@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectTransaction, TransactionHost } from '@nestjs-cls/transactional';
 import type { PrismaClient } from '@prisma/client';
 import { aislarPorUsuario, type PrismaTransactionalAdapter } from '../auth/aislar-por-usuario';
+import { parsearDerivadosJson } from '../invoices/factura.repository';
 import { FileStorageService } from '../invoices/file-storage.service';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 
@@ -28,6 +29,8 @@ export class PurgaCuentasService {
 
   /** @returns cuántas cuentas se purgaron en esta corrida (para el log del cron). */
   async ejecutarPurga(): Promise<number> {
+    await this.podarSesionesYVerificacionesVencidas();
+
     const vencidas = await this.prisma.user.findMany({
       where: { eliminacionProgramadaPara: { lte: new Date() } },
       select: { id: true, email: true },
@@ -48,6 +51,14 @@ export class PurgaCuentasService {
     return purgadas;
   }
 
+  /** Better Auth never deletes expired rows on its own; the cron does it. */
+  async podarSesionesYVerificacionesVencidas(): Promise<{ sesiones: number; verificaciones: number }> {
+    const ahora = new Date();
+    const sesiones = await this.prisma.session.deleteMany({ where: { expiresAt: { lt: ahora } } });
+    const verificaciones = await this.prisma.verification.deleteMany({ where: { expiresAt: { lt: ahora } } });
+    return { sesiones: sesiones.count, verificaciones: verificaciones.count };
+  }
+
   /**
    * D5 en research.md: archivos → Facturas → User, el único orden que no
    * viola la FK de `Factura.usuarioId` (sin `onDelete: Cascade`, deliberado
@@ -64,8 +75,7 @@ export class PurgaCuentasService {
 
     for (const factura of facturas) {
       await this.fileStorage.borrarArchivo(factura.rutaImagenOriginal);
-      const derivados = factura.derivados as unknown as Array<{ ruta: string }>;
-      for (const derivado of derivados) {
+      for (const derivado of parsearDerivadosJson(factura.derivados)) {
         await this.fileStorage.borrarArchivo(derivado.ruta);
       }
     }

@@ -32,6 +32,10 @@ export async function aislarPorUsuario<R>(
   fn: () => Promise<R>,
 ): Promise<R> {
   return txHost.withTransaction(async () => {
+    // The connection role is a superuser, which bypasses RLS even with FORCE;
+    // switching to the non-privileged role for this transaction enforces the
+    // policies (migration 20261107120000_rol_app_rls).
+    await txHost.tx.$executeRaw`SET LOCAL ROLE cufeo_app`;
     await txHost.tx.$executeRaw`SELECT set_config('app.usuario_id', ${usuarioId}, true)`;
     return fn();
   });

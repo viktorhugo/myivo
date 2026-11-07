@@ -277,4 +277,23 @@ describe('Aislamiento entre cuentas (specs/006-multi-usuario)', () => {
     );
     expect(itemsComoA).toHaveLength(1);
   });
+
+  it('Corrección: una factura eliminada responde igual que una inexistente y no guarda la corrección (S32)', async () => {
+    const facturaEliminada = await crearFactura(cuentaAId, {
+      comercioNombre: 'Eliminada',
+      totalCentavos: 1_000,
+      fechaHoraCompra: new Date('2026-03-08'),
+      elegibilidadTributaria: false,
+    });
+    await aislarPorUsuario(txHost, cuentaAId, () => facturaRepository.eliminar(facturaEliminada, cuentaAId));
+
+    await expect(
+      aislarPorUsuario(txHost, cuentaAId, () =>
+        facturaRepository.aplicarCorreccion(facturaEliminada, cuentaAId, 'comercioNombre', 'Otro', []),
+      ),
+    ).rejects.toThrow(`Factura ${facturaEliminada} no encontrada`);
+
+    const correcciones = await prisma.correccionManual.count({ where: { facturaId: facturaEliminada } });
+    expect(correcciones).toBe(0);
+  });
 });

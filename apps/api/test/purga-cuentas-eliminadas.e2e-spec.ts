@@ -126,4 +126,29 @@ describe('Purga de cuentas eliminadas (specs/008-borrado-cuenta, US3)', () => {
 
     await expect(prisma.user.findUniqueOrThrow({ where: { id: user.id } })).resolves.toBeDefined();
   });
+
+  it('borra sesiones y verificaciones vencidas, y deja las vigentes (S31)', async () => {
+    const usuario = await prisma.user.create({
+      data: { name: 'Sesiones', email: `sesiones-${randomUUID()}@cufeo-test.local`, emailVerified: true },
+    });
+    usuariosCreados.push(usuario.id);
+    const ayer = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const manana = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const vencida = await prisma.session.create({ data: { userId: usuario.id, token: randomUUID(), expiresAt: ayer } });
+    const vigente = await prisma.session.create({ data: { userId: usuario.id, token: randomUUID(), expiresAt: manana } });
+    const verificacionVencida = await prisma.verification.create({
+      data: { identifier: `v-${randomUUID()}`, value: 'x', expiresAt: ayer },
+    });
+    const verificacionVigente = await prisma.verification.create({
+      data: { identifier: `v-${randomUUID()}`, value: 'x', expiresAt: manana },
+    });
+
+    await purgaCuentas.ejecutarPurga();
+
+    await expect(prisma.session.findUnique({ where: { id: vencida.id } })).resolves.toBeNull();
+    await expect(prisma.session.findUnique({ where: { id: vigente.id } })).resolves.not.toBeNull();
+    await expect(prisma.verification.findUnique({ where: { id: verificacionVencida.id } })).resolves.toBeNull();
+    await expect(prisma.verification.findUnique({ where: { id: verificacionVigente.id } })).resolves.not.toBeNull();
+    await prisma.verification.delete({ where: { id: verificacionVigente.id } });
+  });
 });
