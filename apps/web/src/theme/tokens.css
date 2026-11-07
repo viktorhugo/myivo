@@ -4,13 +4,17 @@
  * diseño (auto-hospedaje de fuentes, CSS puro sin librería de UI).
  */
 
-/* Tipografías auto-hospedadas (@fontsource) — nunca vía CDN de Google Fonts */
-@import '@fontsource/barlow/400.css';
-@import '@fontsource/barlow/500.css';
-@import '@fontsource/barlow/600.css';
-@import '@fontsource/barlow-condensed/600.css';
-@import '@fontsource/inter/400.css';
-@import '@fontsource/inter/500.css';
+/* Tipografías auto-hospedadas (@fontsource) — nunca vía CDN de Google Fonts.
+   Subset `latin` explícito (no el genérico `400.css`, que trae también
+   latin-ext/vietnamese/cyrillic/greek): toda la copia de la app es español
+   sin diacríticos fuera de latin-1, así que esos subsets nunca se piden —
+   quedaban igual en el bundle sin que ningún texto los usara. */
+@import '@fontsource/barlow/latin-400.css';
+@import '@fontsource/barlow/latin-500.css';
+@import '@fontsource/barlow/latin-600.css';
+@import '@fontsource/barlow-condensed/latin-600.css';
+@import '@fontsource/inter/latin-400.css';
+@import '@fontsource/inter/latin-500.css';
 
 :root {
   color-scheme: light dark;
@@ -31,6 +35,14 @@
   --color-text-label: rgba(29, 31, 32, 0.7);
   /* El más apagado de la escala (kickers de "lote"/"mes", disclaimers, valores tachados) — igual a muted-2 en Industry, pero un escalón más tenue en Nocturne (ver token abajo). */
   --color-text-faint: rgba(29, 31, 32, 0.45);
+  /* Texto secundario de Detalle (leyenda de confianza, validación DIAN) — un escalón más tenue que muted-2 en Industry; igual a muted-2 en Nocturne. */
+  --color-text-secundario: rgba(29, 31, 32, 0.5);
+  /* Etiqueta de cada fila del resumen de totales (Detalle) — un escalón propio, distinto de label/muted. */
+  --color-fila-etiqueta: rgba(29, 31, 32, 0.65);
+  /* Texto terciario de la sección de validación DIAN (fecha de la última validación). */
+  --color-texto-terciario: rgba(29, 31, 32, 0.6);
+  /* Kicker "Validación DIAN" — en Nocturne usa el acento lleno, en Industry su variante atenuada. */
+  --color-acento-kicker: var(--color-accent-fg-tint);
   --color-accent: #5980a6;
   --color-accent-fg: #f2f2f3;
   --color-accent-bg-tint: #eef6ff;
@@ -74,6 +86,10 @@
   --color-text-muted-2: rgba(233, 233, 237, 0.45);
   --color-text-label: rgba(233, 233, 237, 0.7);
   --color-text-faint: rgba(233, 233, 237, 0.4);
+  --color-text-secundario: var(--color-text-muted-2);
+  --color-fila-etiqueta: rgba(233, 233, 237, 0.6);
+  --color-texto-terciario: rgba(233, 233, 237, 0.6);
+  --color-acento-kicker: var(--color-accent);
   --color-accent: #9184d9;
   --color-accent-fg: #b5abfc;
   --color-accent-bg-tint: transparent;

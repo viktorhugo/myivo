@@ -9,7 +9,8 @@
     "dev": "vite",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "dependencies": {
     "@better-auth/passkey": "^1.6.25",

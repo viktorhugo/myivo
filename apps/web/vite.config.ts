@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -27,6 +28,19 @@ export default defineConfig(({ mode }) => {
           rewrite: (path) => path.replace(/^\/api/, ''),
         },
       },
+    },
+    test: {
+      // Default 'node', not 'jsdom': in this workspace jsdom@31 pulls
+      // undici@8.12.4, whose decompress interceptor calls
+      // node:zlib#createZstdDecompress — missing on Node 22.13.1 here, so
+      // merely loading jsdom throws. Pure-function tests never touch the
+      // DOM; a future component test can opt into jsdom per file with a
+      // `// @vitest-environment jsdom` docblock once the dependency is
+      // fixed (downgrade jsdom, or upgrade Node — both change the shared
+      // lockfile, out of this unit's bounded surface).
+      environment: 'node',
+      setupFiles: ['./src/test-setup.ts'],
+      include: ['src/**/*.test.{ts,tsx}'],
     },
   };
 });

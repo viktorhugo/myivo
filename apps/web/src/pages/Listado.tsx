@@ -175,7 +175,7 @@ export default function Listado({
   return (
     <section style={{ padding: '16px 20px', fontFamily: 'var(--font-body)' }}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-        <h1 className="heading titulo-pantalla" style={{ margin: 0, fontSize: tema === 'nocturne' ? 21 : 26, flex: 1, minWidth: 0 }}>
+        <h1 tabIndex={-1} className="heading titulo-pantalla" style={{ margin: 0, fontSize: tema === 'nocturne' ? 21 : 26, flex: 1, minWidth: 0 }}>
           Mis facturas
         </h1>
         {!bibliotecaVacia && (

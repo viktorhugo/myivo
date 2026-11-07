@@ -17,7 +17,7 @@ import type { TemaResuelto } from '../theme/useTheme';
 
 const ANIO_ACTUAL = new Date().getFullYear();
 
-interface FilaDesglose {
+export interface FilaDesglose {
   etiqueta: string;
   conteo: number;
   totalCentavos: number;
@@ -31,7 +31,7 @@ type Agrupacion = 'mensual' | 'trimestral';
  * ("Agosto — diciembre") en vez de listarlos sueltos en $0 — solo aplica al
  * año actual; un año anterior ya tiene sus 12 meses en el pasado.
  */
-function construirFilasDesgloseMensual(desglosePorMes: DesgloseMesDto[], anio: number): FilaDesglose[] {
+export function construirFilasDesgloseMensual(desglosePorMes: DesgloseMesDto[], anio: number): FilaDesglose[] {
   if (anio !== ANIO_ACTUAL) {
     return desglosePorMes.map((mesDelAno) => ({
       etiqueta: formatearNombreMes(mesDelAno.mes),
@@ -66,7 +66,7 @@ function construirFilasDesgloseMensual(desglosePorMes: DesgloseMesDto[], anio: n
 const NOMBRES_TRIMESTRE = ['1er trimestre (ene-mar)', '2do trimestre (abr-jun)', '3er trimestre (jul-sep)', '4to trimestre (oct-dic)'];
 
 /** Mismos 12 meses de `reporte.desglosePorMes`, sumados de a 3 — un trimestre entero en el futuro (año en curso) queda atenuado en vez de ocultarse. */
-function construirFilasDesgloseTrimestral(desglosePorMes: DesgloseMesDto[], anio: number): FilaDesglose[] {
+export function construirFilasDesgloseTrimestral(desglosePorMes: DesgloseMesDto[], anio: number): FilaDesglose[] {
   const mesActual = anio === ANIO_ACTUAL ? new Date().getMonth() + 1 : 12;
   const filas: FilaDesglose[] = [];
   for (let trimestre = 0; trimestre < 4; trimestre++) {
@@ -160,7 +160,7 @@ export default function ReporteAnual({
         <button type="button" onClick={onVolver} aria-label="Volver al listado" style={botonIcono}>
           <IconoVolver size={20} strokeWidth={grosorTrazo} />
         </button>
-        <h1 className="heading titulo-pantalla" style={{ margin: 0, fontSize: tema === 'nocturne' ? 21 : 24, flex: 1, minWidth: 0 }}>
+        <h1 tabIndex={-1} className="heading titulo-pantalla" style={{ margin: 0, fontSize: tema === 'nocturne' ? 21 : 24, flex: 1, minWidth: 0 }}>
           Reporte anual
         </h1>
         <label

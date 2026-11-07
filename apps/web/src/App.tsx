@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import Captura from './pages/Captura';
-import ConciliacionDian from './pages/ConciliacionDian';
-import CuentaPropia from './pages/CuentaPropia';
 import Detalle from './pages/Detalle';
 import EliminacionProgramada from './pages/EliminacionProgramada';
 import Listado, { type FiltrosListadoIniciales } from './pages/Listado';
-import ReporteAnual from './pages/ReporteAnual';
 import Login from './pages/Login';
+
+// Lazy: screens reached only through an explicit tap from Listado, not part
+// of the everyday capture→listado→detalle loop — their code ships in a
+// separate chunk the first time someone actually opens one.
+const ConciliacionDian = lazy(() => import('./pages/ConciliacionDian'));
+const CuentaPropia = lazy(() => import('./pages/CuentaPropia'));
+const ReporteAnual = lazy(() => import('./pages/ReporteAnual'));
 import SelectorTema from './theme/SelectorTema';
 import { useTheme } from './theme/useTheme';
 import { authClient } from './services/auth-client';
@@ -57,6 +61,17 @@ export default function App() {
     // cada re-render incidental si la referencia que da useSession() cambia
     // sin que la identidad de la cuenta logueada cambie.
   }, [usuarioId, queryClient, reiniciar]);
+
+  // Un lector de pantalla nunca se entera de que "cambió de pantalla" si el
+  // foco se queda en el botón que se tocó para navegar — cada `<h1>` de
+  // pantalla tiene tabIndex={-1} (foco programático, no por Tab) para esto.
+  // Nota: en la primerísima vez que se abre una pantalla con React.lazy
+  // (ConciliacionDian/ReporteAnual/CuentaPropia), este efecto corre antes de
+  // que el chunk cargue y el <h1> real exista — no mueve el foco esa vez,
+  // pero sí en cualquier navegación posterior a la misma pantalla.
+  useEffect(() => {
+    document.querySelector<HTMLElement>('main h1')?.focus();
+  }, [vista.tipo]);
 
   // `isRefetching`, no solo `isPending`: better-auth marca `isPending: true` en
   // CUALQUIER refetch mientras `data` siga en `null` (p. ej. el refetch que se
@@ -196,18 +211,28 @@ export default function App() {
         />
       )}
       {vista.tipo === 'conciliacion-dian' && (
-        <ConciliacionDian tema={temaResuelto} onVolver={() => volverAtras()} />
+        <Suspense fallback={<CargandoPantalla />}>
+          <ConciliacionDian tema={temaResuelto} onVolver={() => volverAtras()} />
+        </Suspense>
       )}
       {vista.tipo === 'reporte-anual' && (
-        <ReporteAnual
-          tema={temaResuelto}
-          onVolver={() => volverAtras()}
-          onAbrirListado={(filtrosIniciales) => navegar({ tipo: 'listado', filtrosIniciales })}
-        />
+        <Suspense fallback={<CargandoPantalla />}>
+          <ReporteAnual
+            tema={temaResuelto}
+            onVolver={() => volverAtras()}
+            onAbrirListado={(filtrosIniciales) => navegar({ tipo: 'listado', filtrosIniciales })}
+          />
+        </Suspense>
       )}
       {vista.tipo === 'cuenta-propia' && (
-        <CuentaPropia tema={temaResuelto} onVolver={() => volverAtras()} />
+        <Suspense fallback={<CargandoPantalla />}>
+          <CuentaPropia tema={temaResuelto} onVolver={() => volverAtras()} />
+        </Suspense>
       )}
     </main>
   );
+}
+
+function CargandoPantalla() {
+  return <p style={{ padding: 20, fontFamily: 'var(--font-body)', color: 'var(--color-text-muted)' }}>Cargando…</p>;
 }

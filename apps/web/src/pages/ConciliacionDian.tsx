@@ -56,7 +56,7 @@ export default function ConciliacionDian({
         <button type="button" onClick={onVolver} aria-label="Volver al listado" style={botonIcono}>
           <IconoVolver size={20} strokeWidth={grosorTrazo} />
         </button>
-        <h1 className="heading titulo-pantalla" style={{ margin: 0, fontSize: tema === 'nocturne' ? 21 : 24 }}>
+        <h1 tabIndex={-1} className="heading titulo-pantalla" style={{ margin: 0, fontSize: tema === 'nocturne' ? 21 : 24 }}>
           Conciliar con la DIAN
         </h1>
       </header>

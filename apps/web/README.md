@@ -36,3 +36,15 @@ Every REST call goes through `apiFetch` (`src/services/api.ts`):
 - Error bodies are mapped to Spanish user-facing messages (`src/services/errores.ts`); a non-JSON `5xx` (e.g. a broken proxy) never shows raw HTML.
 
 Invoice images are fetched as blobs through `apiFetch` (`src/hooks/useImagenFactura.ts`) because a bare `<img src>` would not carry the bearer token on native.
+
+## `VITE_SENTRY_DSN` (optional)
+
+Also baked in at build time. Unset (the default in every build here), `main.tsx` never calls `Sentry.init` — no SDK activity, no network calls. Set it only when you have a Sentry DSN for this project and want error reporting from the deployed build.
+
+## Testing
+
+```bash
+pnpm --filter @cufeo/web test
+```
+
+Vitest, default environment `node` (not `jsdom`): in this workspace `jsdom@31` pulls in `undici@8.12.4`, whose decompress interceptor calls `node:zlib`'s `createZstdDecompress` — missing on Node 22.13.1, so merely loading `jsdom` throws before any test runs. Every current test is a pure function, so `node` works; a future component test that needs the DOM can opt into `jsdom` per file with a `// @vitest-environment jsdom` docblock, once `jsdom` is downgraded (or Node upgraded) to resolve the dependency.
