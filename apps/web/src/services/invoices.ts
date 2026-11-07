@@ -12,6 +12,7 @@ import type {
   MetodoDeteccionDuplicado,
   ItemFactura,
 } from '@cufeo/domain';
+import { apiBlob, apiJson, cuerpoJson } from './api';
 export type { FacturaEstado, MedioPago, CufeOrigen, TipoDocumento, CampoConConfianza, ResultadoValidacionDian, MetodoDeteccionDuplicado };
 
 export interface UltimaValidacionDianDto {
@@ -84,30 +85,12 @@ export interface FacturaDetalleDto extends FacturaDto {
   correcciones: CorreccionManualDto[];
 }
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api';
-
-export async function parsearRespuesta<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    const cuerpo: { message?: string | string[] } | null = await response.json().catch(() => null);
-    const mensaje = cuerpo?.message ?? `Error ${response.status}`;
-    throw new Error(Array.isArray(mensaje) ? mensaje.join(', ') : mensaje);
-  }
-  return response.json() as Promise<T>;
-}
-
 export async function subirFacturas(archivos: File[]): Promise<FacturaDto[]> {
   const formData = new FormData();
   for (const archivo of archivos) {
     formData.append('files', archivo);
   }
-
-  const response = await fetch(`${API_BASE_URL}/invoices`, {
-    method: 'POST',
-    credentials: 'include',
-    body: formData,
-  });
-
-  return parsearRespuesta<FacturaDto[]>(response);
+  return apiJson<FacturaDto[]>('/invoices', { method: 'POST', body: formData });
 }
 
 export interface FiltrosFacturaParams {
@@ -156,27 +139,20 @@ export async function listarFacturas(
   if (filtros.estado) params.set('estado', filtros.estado);
   if (filtros.moneda) params.set('moneda', filtros.moneda);
 
-  const response = await fetch(`${API_BASE_URL}/invoices?${params.toString()}`, {
-    credentials: 'include',
-    signal: signal ?? null,
-  });
-  return parsearRespuesta<ResultadoListadoDto>(response);
+  return apiJson<ResultadoListadoDto>(`/invoices?${params.toString()}`, { signal: signal ?? null });
 }
 
-export async function obtenerFactura(id: string): Promise<FacturaDetalleDto> {
-  const response = await fetch(`${API_BASE_URL}/invoices/${id}`, {
-    credentials: 'include',
-  });
-  return parsearRespuesta<FacturaDetalleDto>(response);
+export async function obtenerFactura(id: string, signal?: AbortSignal): Promise<FacturaDetalleDto> {
+  return apiJson<FacturaDetalleDto>(`/invoices/${id}`, { signal: signal ?? null });
 }
 
 /**
- * Rendición apta para navegador. Sin `variant=web` el endpoint devuelve el
- * original tal cual, que en las fotos de iPhone es HEIC — un formato que
- * ningún navegador sabe mostrar.
+ * Rendición apta para navegador (sin `variant=web` el endpoint devuelve el
+ * original, HEIC en fotos de iPhone). Se pide como blob vía apiFetch — un
+ * `<img src>` directo no llevaría el token bearer en nativo.
  */
-export function urlImagenFactura(id: string): string {
-  return `${API_BASE_URL}/invoices/${id}/image?variant=web`;
+export async function obtenerImagenFactura(id: string, signal?: AbortSignal): Promise<Blob> {
+  return apiBlob(`/invoices/${id}/image?variant=web`, { signal: signal ?? null });
 }
 
 export async function corregirCampoFactura(
@@ -184,30 +160,19 @@ export async function corregirCampoFactura(
   campo: string,
   valorCorregido: string,
 ): Promise<FacturaDetalleDto> {
-  const response = await fetch(`${API_BASE_URL}/invoices/${id}/fields`, {
+  return apiJson<FacturaDetalleDto>(`/invoices/${id}/fields`, {
     method: 'PATCH',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ campo, valorCorregido }),
+    ...cuerpoJson({ campo, valorCorregido }),
   });
-  return parsearRespuesta<FacturaDetalleDto>(response);
 }
 
 /** Soft-delete (FR-009/FR-029) — nunca usa el verbo HTTP DELETE (contracts/api.md). */
 export async function eliminarFactura(id: string): Promise<FacturaDto> {
-  const response = await fetch(`${API_BASE_URL}/invoices/${id}/delete`, {
-    method: 'POST',
-    credentials: 'include',
-  });
-  return parsearRespuesta<FacturaDto>(response);
+  return apiJson<FacturaDto>(`/invoices/${id}/delete`, { method: 'POST' });
 }
 
 export async function reprocesarFactura(id: string): Promise<FacturaDto> {
-  const response = await fetch(`${API_BASE_URL}/invoices/${id}/reprocess`, {
-    method: 'POST',
-    credentials: 'include',
-  });
-  return parsearRespuesta<FacturaDto>(response);
+  return apiJson<FacturaDto>(`/invoices/${id}/reprocess`, { method: 'POST' });
 }
 
 export interface MarcaPendienteDto {
@@ -219,21 +184,12 @@ export interface MarcaPendienteDto {
 }
 
 export async function obtenerDuplicadosPendientes(): Promise<MarcaPendienteDto[]> {
-  const response = await fetch(`${API_BASE_URL}/invoices/duplicates/pending`, {
-    credentials: 'include',
-  });
-  return parsearRespuesta<MarcaPendienteDto[]>(response);
+  return apiJson<MarcaPendienteDto[]>('/invoices/duplicates/pending');
 }
 
 export async function resolverDuplicado(
   marcaId: string,
   resolucion: 'duplicado' | 'distinto',
 ): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/invoices/duplicates/${marcaId}/resolve`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ resolucion }),
-  });
-  await parsearRespuesta(response);
+  await apiJson(`/invoices/duplicates/${marcaId}/resolve`, { method: 'POST', ...cuerpoJson({ resolucion }) });
 }

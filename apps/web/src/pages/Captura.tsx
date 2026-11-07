@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
-import {
-  obtenerFactura,
-  reprocesarFactura,
-  subirFacturas,
-  urlImagenFactura,
-  type FacturaDto,
-} from '../services/invoices';
+import { useQueryClient } from '@tanstack/react-query';
+import { reprocesarFactura, subirFacturas, type FacturaDto } from '../services/invoices';
+import { claves } from '../services/claves';
+import { useSondeoFacturas } from '../hooks/useSondeoFacturas';
+import { useUrlImagenFactura } from '../hooks/useImagenFactura';
 import { esPlataformaNativa, tomarFotoNativa } from '../utils/camara-nativa';
 import { formatearCentavos } from '../format';
 import { obtenerIcono, type NombreIcono } from '../theme/iconos';
@@ -83,21 +81,20 @@ export default function Captura({
   const [facturas, setFacturas] = useState<FacturaDto[]>([]);
   const [subiendo, setSubiendo] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const facturasRef = useRef(facturas);
-  facturasRef.current = facturas;
   const inputCamaraRef = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
+
+  const idsPendientes = facturas.filter((f) => ESTADOS_NO_TERMINALES.has(f.estado)).map((f) => f.id);
+  const sondeo = useSondeoFacturas(idsPendientes);
 
   useEffect(() => {
-    const intervalo = setInterval(async () => {
-      const pendientes = facturasRef.current.filter((f) => ESTADOS_NO_TERMINALES.has(f.estado));
-      if (pendientes.length === 0) return;
-      const actualizadas = await Promise.all(pendientes.map((f) => obtenerFactura(f.id).catch(() => null)));
-      setFacturas((actuales) =>
-        actuales.map((factura) => actualizadas.find((a) => a?.id === factura.id) ?? factura),
-      );
-    }, 2000);
-    return () => clearInterval(intervalo);
-  }, []);
+    const actualizadas = sondeo.data?.actualizadas;
+    if (!actualizadas || actualizadas.length === 0) return;
+    setFacturas((actuales) => actuales.map((factura) => actualizadas.find((a) => a.id === factura.id) ?? factura));
+    if (actualizadas.some((f) => !ESTADOS_NO_TERMINALES.has(f.estado))) {
+      void queryClient.invalidateQueries({ queryKey: claves.facturas });
+    }
+  }, [sondeo.data, queryClient]);
 
   async function subirArchivos(archivos: FileList | File[] | null) {
     if (!archivos || archivos.length === 0) return;
@@ -106,6 +103,7 @@ export default function Captura({
     try {
       const nuevas = await subirFacturas(Array.from(archivos));
       setFacturas((actuales) => [...nuevas, ...actuales]);
+      void queryClient.invalidateQueries({ queryKey: claves.facturas });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al subir las facturas');
     } finally {
@@ -135,11 +133,12 @@ export default function Captura({
 
   /** Reintento inline (FR-013) — feedback inmediato en vez de esperar al próximo tick del polling. */
   async function manejarReintentar(facturaId: string) {
+    setError(null);
     try {
       const actualizada = await reprocesarFactura(facturaId);
       setFacturas((actuales) => actuales.map((f) => (f.id === facturaId ? actualizada : f)));
-    } catch {
-      // El polling de 2s ya en curso refleja el estado real si esto falla silenciosamente.
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo reintentar la lectura');
     }
   }
 
@@ -237,6 +236,11 @@ export default function Captura({
           {error}
         </p>
       )}
+      {sondeo.isError && (
+        <p role="status" style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
+          No pudimos actualizar el estado de las fotos — seguimos reintentando.
+        </p>
+      )}
 
       <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {facturas.map((factura) => (
@@ -299,20 +303,21 @@ function FilaCaptura({
   onReintentar: () => void;
 }) {
   const IconoEstado = obtenerIcono(ICONO_POR_ESTADO[factura.estado], tema);
+  const urlImagen = useUrlImagenFactura(factura.id);
 
-  const miniatura = (
-    <img
-      src={urlImagenFactura(factura.id)}
-      alt=""
-      style={{
-        width: 48,
-        height: 62,
-        objectFit: 'cover',
-        border: bordeMiniatura(factura.estado, tema),
-        borderRadius: tema === 'nocturne' ? 6 : 0,
-        flex: 'none',
-      }}
-    />
+  const estiloMiniatura: CSSProperties = {
+    width: 48,
+    height: 62,
+    objectFit: 'cover',
+    border: bordeMiniatura(factura.estado, tema),
+    borderRadius: tema === 'nocturne' ? 6 : 0,
+    flex: 'none',
+    boxSizing: 'border-box',
+  };
+  const miniatura = urlImagen ? (
+    <img src={urlImagen} alt="" style={estiloMiniatura} />
+  ) : (
+    <span aria-hidden="true" style={{ ...estiloMiniatura, display: 'block', background: 'var(--color-border)' }} />
   );
 
   const badgeEstado = (

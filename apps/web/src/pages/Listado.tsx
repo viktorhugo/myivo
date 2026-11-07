@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { claves } from '../services/claves';
 import {
   listarFacturas,
   obtenerDuplicadosPendientes,
@@ -105,69 +107,44 @@ export default function Listado({
     ...FILTROS_VACIOS,
     ...filtrosIniciales,
   }));
-  const [items, setItems] = useState<FacturaDto[]>([]);
-  const [conteo, setConteo] = useState(0);
-  const [sumaTotal, setSumaTotal] = useState(0);
-  const [cargando, setCargando] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [duplicadosPendientes, setDuplicadosPendientes] = useState<MarcaPendienteDto[]>([]);
   // Con filtros semilla (desde el reporte anual) arrancan visibles, para que
   // quede claro por qué el listado ya no muestra todo (FR-005).
   const [filtrosVisibles, setFiltrosVisibles] = useState(filtrosIniciales !== undefined);
   const [busquedaVisible, setBusquedaVisible] = useState(false);
+  const queryClient = useQueryClient();
 
-  async function cargarDuplicadosPendientes() {
-    try {
-      setDuplicadosPendientes(await obtenerDuplicadosPendientes());
-    } catch {
-      // No bloquea el listado si esto falla (FR-021) — se reintenta en el próximo montaje.
-    }
-  }
-
-  async function buscar(filtros: FormularioFiltros, signal?: AbortSignal) {
-    setCargando(true);
-    setError(null);
-    try {
-      // La tarjeta y la lista comparten la misma consulta: la tarjeta ya no
-      // fuerza ningún criterio de elegibilidad propio, solo refleja los
-      // filtros activos tal cual (incluida la elegibilidad, si el usuario
-      // eligió una) — sin filtro de elegibilidad, suma TODO en COP.
-      const resultado = await listarFacturas(construirFiltrosParams(filtros), signal);
-      setItems(resultado.items);
-      setConteo(resultado.conteo);
-      setSumaTotal(resultado.sumaTotal);
-    } catch (err) {
-      // Una búsqueda cancelada porque el filtro volvió a cambiar no es un
-      // error real — la búsqueda más reciente ya está en camino.
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      setError(err instanceof Error ? err.message : 'No se pudieron cargar las facturas');
-    } finally {
-      setCargando(false);
-    }
-  }
-
+  // Auto-applies on every filter change (no "Apply" button), debounced so it
+  // does not fire per keystroke. React Query keys by the applied filters and
+  // cancels the superseded request, so a slow stale response cannot win.
+  const [filtrosAplicados, setFiltrosAplicados] = useState(formulario);
   const esPrimeraCarga = useRef(true);
-
-  // Auto-aplica en cada cambio de filtro, sin botón "Aplicar" — con debounce
-  // para no disparar una búsqueda por cada tecla, y cancelando la búsqueda
-  // anterior si el usuario vuelve a cambiar el filtro antes de que responda
-  // (evita que una respuesta vieja y lenta sobrescriba una más reciente).
   useEffect(() => {
     const demoraMs = esPrimeraCarga.current ? 0 : 400;
     esPrimeraCarga.current = false;
-    const controlador = new AbortController();
-    const idTimeout = setTimeout(() => {
-      buscar(formulario, controlador.signal);
-    }, demoraMs);
-    return () => {
-      clearTimeout(idTimeout);
-      controlador.abort();
-    };
+    const idTimeout = setTimeout(() => setFiltrosAplicados(formulario), demoraMs);
+    return () => clearTimeout(idTimeout);
   }, [formulario]);
 
-  useEffect(() => {
-    cargarDuplicadosPendientes();
-  }, []);
+  // La tarjeta y la lista comparten la misma consulta: la tarjeta solo refleja
+  // los filtros activos tal cual — sin filtro de elegibilidad, suma TODO en COP.
+  const parametros = construirFiltrosParams(filtrosAplicados);
+  const consulta = useQuery({
+    queryKey: claves.listado(parametros),
+    queryFn: ({ signal }) => listarFacturas(parametros, signal),
+    placeholderData: keepPreviousData,
+  });
+  const items: FacturaDto[] = consulta.data?.items ?? [];
+  const conteo = consulta.data?.conteo ?? 0;
+  const sumaTotal = consulta.data?.sumaTotal ?? 0;
+  const cargando = consulta.isFetching;
+  const error = consulta.error instanceof Error ? consulta.error.message : null;
+
+  // Failure does not block the list (FR-021); React Query retries it.
+  const consultaDuplicados = useQuery({
+    queryKey: claves.duplicadosPendientes,
+    queryFn: obtenerDuplicadosPendientes,
+  });
+  const duplicadosPendientes: MarcaPendienteDto[] = consultaDuplicados.data ?? [];
 
   function limpiarFiltros() {
     setFormulario(FILTROS_VACIOS);
@@ -183,7 +160,8 @@ export default function Listado({
   // actual" (spec.md § Assumptions) — solo la primera muestra la pantalla de
   // bienvenida; la segunda sigue con el mensaje genérico de siempre.
   const filtrosActivos = Object.keys(construirFiltrosParams(formulario)).length > 0;
-  const bibliotecaVacia = !cargando && !filtrosActivos && conteo === 0;
+  // `!error` and `isSuccess`: a failed load must never claim the user has no invoices.
+  const bibliotecaVacia = consulta.isSuccess && !cargando && !error && !filtrosActivos && conteo === 0;
   // Título de la tarjeta: sin elegir elegibilidad, suma todo (elegibles + no
   // elegibles) — "Total facturas" en vez de "Compras elegibles", para no
   // prometer un filtro que no está aplicado.
@@ -420,8 +398,8 @@ export default function Listado({
         <BottomSheetDuplicado
           marca={duplicadosPendientes[0]}
           onResuelto={() => {
-            setDuplicadosPendientes((actuales) => actuales.slice(1));
-            buscar(formulario);
+            void queryClient.invalidateQueries({ queryKey: claves.facturas });
+            void queryClient.invalidateQueries({ queryKey: claves.reportes });
           }}
         />
       )}

@@ -1,4 +1,6 @@
 import { useState, type ChangeEvent, type CSSProperties } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { claves } from '../services/claves';
 import { conciliarDian, type ResumenConciliacionDianDto } from '../services/validacion-dian';
 import { obtenerIcono } from '../theme/iconos';
 import MarcasEsquina from '../theme/MarcasEsquina';
@@ -20,6 +22,7 @@ export default function ConciliacionDian({
   const [conciliando, setConciliando] = useState(false);
   const [resumen, setResumen] = useState<ResumenConciliacionDianDto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
 
   function manejarSeleccion(event: ChangeEvent<HTMLInputElement>) {
     setArchivo(event.target.files?.[0] ?? null);
@@ -34,6 +37,7 @@ export default function ConciliacionDian({
     setResumen(null);
     try {
       setResumen(await conciliarDian(archivo));
+      void queryClient.invalidateQueries({ queryKey: claves.facturas });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo conciliar el archivo');
     } finally {

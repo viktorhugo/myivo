@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import Captura from './pages/Captura';
 import ConciliacionDian from './pages/ConciliacionDian';
 import CuentaPropia from './pages/CuentaPropia';
@@ -10,8 +11,10 @@ import Login from './pages/Login';
 import SelectorTema from './theme/SelectorTema';
 import { useTheme } from './theme/useTheme';
 import { authClient } from './services/auth-client';
+import { mensajeDeErrorApi } from './services/errores';
 import { obtenerEstadoEliminacionCuenta } from './services/cuenta';
 import { useEnLinea } from './utils/conexion';
+import { useNavegacion } from './hooks/useNavegacion';
 
 type Vista =
   | { tipo: 'listado'; filtrosIniciales?: FiltrosListadoIniciales }
@@ -21,8 +24,12 @@ type Vista =
   | { tipo: 'reporte-anual' }
   | { tipo: 'cuenta-propia' };
 
+const VISTA_INICIAL: Vista = { tipo: 'listado' };
+
 export default function App() {
-  const [vista, setVista] = useState<Vista>({ tipo: 'listado' });
+  const { vista, navegar, volver, reiniciar } = useNavegacion<Vista>(VISTA_INICIAL);
+  const volverAtras = () => volver(VISTA_INICIAL);
+  const queryClient = useQueryClient();
   const enLinea = useEnLinea();
   const { data: sesion, isPending: sesionPendiente, isRefetching: sesionRefetching } = authClient.useSession();
   const { preferencia, temaResuelto, setPreferencia } = useTheme();
@@ -34,8 +41,12 @@ export default function App() {
   // haber confirmado primero que no hay una eliminación en curso.
   const [eliminacionProgramadaPara, setEliminacionProgramadaPara] = useState<string | null | undefined>(undefined);
 
+  const usuarioId = sesion?.user.id;
   useEffect(() => {
-    if (!sesion) {
+    // Another account (or none) must never see the previous account's cached data or screen.
+    queryClient.clear();
+    reiniciar(VISTA_INICIAL);
+    if (!usuarioId) {
       setEliminacionProgramadaPara(undefined);
       return;
     }
@@ -45,7 +56,7 @@ export default function App() {
     // Depende del id, no del objeto `sesion` completo — evita refetchear en
     // cada re-render incidental si la referencia que da useSession() cambia
     // sin que la identidad de la cuenta logueada cambie.
-  }, [sesion?.user.id]);
+  }, [usuarioId, queryClient, reiniciar]);
 
   // `isRefetching`, no solo `isPending`: better-auth marca `isPending: true` en
   // CUALQUIER refetch mientras `data` siga en `null` (p. ej. el refetch que se
@@ -121,7 +132,7 @@ export default function App() {
         {vista.tipo !== 'cuenta-propia' && (
           <button
             type="button"
-            onClick={() => setVista({ tipo: 'cuenta-propia' })}
+            onClick={() => navegar({ tipo: 'cuenta-propia' })}
             style={{
               fontFamily: 'var(--font-body)',
               fontSize: 12,
@@ -143,7 +154,7 @@ export default function App() {
             // ninguna señal — quedaba indistinguible de "no hice nada".
             const { error } = await authClient.signOut();
             if (error) {
-              window.alert(error.message ?? 'No se pudo cerrar la sesión');
+              window.alert(mensajeDeErrorApi(error, 'No se pudo cerrar la sesión'));
             }
           }}
           style={{
@@ -163,39 +174,39 @@ export default function App() {
       {vista.tipo === 'captura' && (
         <Captura
           tema={temaResuelto}
-          onSeleccionar={(facturaId) => setVista({ tipo: 'detalle', facturaId })}
-          onVolver={() => setVista({ tipo: 'listado' })}
+          onSeleccionar={(facturaId) => navegar({ tipo: 'detalle', facturaId })}
+          onVolver={() => volverAtras()}
         />
       )}
       {vista.tipo === 'detalle' && (
         <Detalle
           tema={temaResuelto}
           facturaId={vista.facturaId}
-          onVolver={() => setVista({ tipo: 'listado' })}
+          onVolver={() => volverAtras()}
         />
       )}
       {vista.tipo === 'listado' && (
         <Listado
           tema={temaResuelto}
           filtrosIniciales={vista.filtrosIniciales}
-          onAbrirFactura={(facturaId) => setVista({ tipo: 'detalle', facturaId })}
-          onCapturar={() => setVista({ tipo: 'captura' })}
-          onConciliarDian={() => setVista({ tipo: 'conciliacion-dian' })}
-          onAbrirReporte={() => setVista({ tipo: 'reporte-anual' })}
+          onAbrirFactura={(facturaId) => navegar({ tipo: 'detalle', facturaId })}
+          onCapturar={() => navegar({ tipo: 'captura' })}
+          onConciliarDian={() => navegar({ tipo: 'conciliacion-dian' })}
+          onAbrirReporte={() => navegar({ tipo: 'reporte-anual' })}
         />
       )}
       {vista.tipo === 'conciliacion-dian' && (
-        <ConciliacionDian tema={temaResuelto} onVolver={() => setVista({ tipo: 'listado' })} />
+        <ConciliacionDian tema={temaResuelto} onVolver={() => volverAtras()} />
       )}
       {vista.tipo === 'reporte-anual' && (
         <ReporteAnual
           tema={temaResuelto}
-          onVolver={() => setVista({ tipo: 'listado' })}
-          onAbrirListado={(filtrosIniciales) => setVista({ tipo: 'listado', filtrosIniciales })}
+          onVolver={() => volverAtras()}
+          onAbrirListado={(filtrosIniciales) => navegar({ tipo: 'listado', filtrosIniciales })}
         />
       )}
       {vista.tipo === 'cuenta-propia' && (
-        <CuentaPropia tema={temaResuelto} onVolver={() => setVista({ tipo: 'listado' })} />
+        <CuentaPropia tema={temaResuelto} onVolver={() => volverAtras()} />
       )}
     </main>
   );

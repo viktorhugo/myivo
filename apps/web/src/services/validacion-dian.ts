@@ -1,5 +1,6 @@
-import { API_BASE_URL, parsearRespuesta, type ResultadoValidacionDian } from './invoices';
 import type { MetodoValidacionDian } from '@cufeo/domain';
+import { apiJson, cuerpoJson } from './api';
+import type { ResultadoValidacionDian } from './invoices';
 
 export interface ValidacionDianDto {
   id: string;
@@ -28,21 +29,15 @@ export async function registrarValidacionDian(
   facturaId: string,
   resultado: ResultadoValidacionDian,
 ): Promise<ValidacionDianDto> {
-  const response = await fetch(`${API_BASE_URL}/invoices/${facturaId}/validaciones-dian`, {
+  return apiJson<ValidacionDianDto>(`/invoices/${facturaId}/validaciones-dian`, {
     method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ resultado }),
+    ...cuerpoJson({ resultado }),
   });
-  return parsearRespuesta<ValidacionDianDto>(response);
 }
 
 /** Historial completo (FR-010), más reciente primero — array vacío si nunca se validó. */
-export async function listarValidacionesDian(facturaId: string): Promise<ValidacionDianDto[]> {
-  const response = await fetch(`${API_BASE_URL}/invoices/${facturaId}/validaciones-dian`, {
-    credentials: 'include',
-  });
-  return parsearRespuesta<ValidacionDianDto[]>(response);
+export async function listarValidacionesDian(facturaId: string, signal?: AbortSignal): Promise<ValidacionDianDto[]> {
+  return apiJson<ValidacionDianDto[]>(`/invoices/${facturaId}/validaciones-dian`, { signal: signal ?? null });
 }
 
 export interface ResumenConciliacionDianDto {
@@ -55,10 +50,5 @@ export async function conciliarDian(archivo: File): Promise<ResumenConciliacionD
   const formData = new FormData();
   formData.append('archivo', archivo);
 
-  const response = await fetch(`${API_BASE_URL}/invoices/dian-conciliacion`, {
-    method: 'POST',
-    credentials: 'include',
-    body: formData,
-  });
-  return parsearRespuesta<ResumenConciliacionDianDto>(response);
+  return apiJson<ResumenConciliacionDianDto>('/invoices/dian-conciliacion', { method: 'POST', body: formData });
 }

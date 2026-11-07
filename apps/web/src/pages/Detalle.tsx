@@ -1,10 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { claves } from '../services/claves';
+import { useUrlImagenFactura } from '../hooks/useImagenFactura';
 import {
   corregirCampoFactura,
   eliminarFactura,
   obtenerFactura,
   reprocesarFactura,
-  urlImagenFactura,
   type ConfianzaCamposDto,
   type CorreccionManualDto,
   type FacturaDetalleDto,
@@ -586,27 +588,18 @@ function MenuAcciones({
  * llamada de este sistema llega jamás a la DIAN (constitution Principio VI).
  */
 function SeccionValidacionDian({ tema, facturaId, cufe }: { tema: TemaResuelto; facturaId: string; cufe: string }) {
-  const [historial, setHistorial] = useState<ValidacionDianDto[]>([]);
-  const [cargando, setCargando] = useState(true);
+  const queryClient = useQueryClient();
+  // Failure here does not block the rest of Detalle; React Query retries it.
+  const consultaHistorial = useQuery({
+    queryKey: claves.validacionesDian(facturaId),
+    queryFn: ({ signal }) => listarValidacionesDian(facturaId, signal),
+  });
+  const historial: ValidacionDianDto[] = consultaHistorial.data ?? [];
+  const cargando = consultaHistorial.isPending;
   const [registrando, setRegistrando] = useState(false);
   const [resultadoElegido, setResultadoElegido] = useState<ResultadoValidacionDian>('valido_vigente');
   const [copiado, setCopiado] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  async function cargar() {
-    setCargando(true);
-    try {
-      setHistorial(await listarValidacionesDian(facturaId));
-    } catch {
-      // No bloquea el resto del Detalle si esto falla — se reintenta al recargar.
-    } finally {
-      setCargando(false);
-    }
-  }
-
-  useEffect(() => {
-    cargar();
-  }, [facturaId]);
 
   async function copiarCufe() {
     await navigator.clipboard.writeText(cufe);
@@ -619,7 +612,8 @@ function SeccionValidacionDian({ tema, facturaId, cufe }: { tema: TemaResuelto; 
     setError(null);
     try {
       await registrarValidacionDian(facturaId, resultadoElegido);
-      await cargar();
+      await queryClient.invalidateQueries({ queryKey: claves.validacionesDian(facturaId) });
+      void queryClient.invalidateQueries({ queryKey: claves.facturas, refetchType: 'inactive' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo registrar la validación');
     } finally {
@@ -724,33 +718,25 @@ export default function Detalle({
   facturaId: string;
   onVolver: () => void;
 }) {
-  const [factura, setFactura] = useState<FacturaDetalleDto | null>(null);
-  const [cargando, setCargando] = useState(true);
+  const queryClient = useQueryClient();
+  const consulta = useQuery({
+    queryKey: claves.detalle(facturaId),
+    queryFn: ({ signal }) => obtenerFactura(facturaId, signal),
+  });
+  const factura = consulta.data ?? null;
+  const cargando = consulta.isPending;
+  const urlImagen = useUrlImagenFactura(facturaId);
   const [error, setError] = useState<string | null>(null);
   const [reprocesando, setReprocesando] = useState(false);
   const [eliminando, setEliminando] = useState(false);
   const [fotoVisible, setFotoVisible] = useState(true);
   const [campoEnEdicion, setCampoEnEdicion] = useState<string | null>(null);
 
-  async function cargar() {
-    setCargando(true);
-    setError(null);
-    try {
-      setFactura(await obtenerFactura(facturaId));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cargar la factura');
-    } finally {
-      setCargando(false);
-    }
-  }
-
-  useEffect(() => {
-    cargar();
-  }, [facturaId]);
-
   async function guardarCorreccion(campo: string, valorCorregido: string) {
     const actualizada = await corregirCampoFactura(facturaId, campo, valorCorregido);
-    setFactura(actualizada);
+    queryClient.setQueryData(claves.detalle(facturaId), actualizada);
+    void queryClient.invalidateQueries({ queryKey: claves.facturas, refetchType: 'inactive' });
+    void queryClient.invalidateQueries({ queryKey: claves.reportes });
   }
 
   async function manejarReprocesar() {
@@ -758,7 +744,7 @@ export default function Detalle({
     setError(null);
     try {
       await reprocesarFactura(facturaId);
-      await cargar();
+      await queryClient.invalidateQueries({ queryKey: claves.facturas });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo reprocesar la factura');
     } finally {
@@ -772,6 +758,9 @@ export default function Detalle({
     setError(null);
     try {
       await eliminarFactura(facturaId);
+      queryClient.removeQueries({ queryKey: claves.detalle(facturaId) });
+      void queryClient.invalidateQueries({ queryKey: claves.facturas });
+      void queryClient.invalidateQueries({ queryKey: claves.reportes });
       onVolver();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo eliminar la factura');
@@ -793,7 +782,9 @@ export default function Detalle({
         <button type="button" onClick={onVolver} className="boton-icono" aria-label="Volver">
           <IconoVolver size={17} />
         </button>
-        <p role="alert">{error ?? 'Factura no encontrada'}</p>
+        <p role="alert">
+          {consulta.error instanceof Error ? consulta.error.message : (error ?? 'Factura no encontrada')}
+        </p>
       </section>
     );
   }
@@ -859,9 +850,9 @@ export default function Detalle({
 
       {error && <p role="alert">{error}</p>}
 
-      {fotoVisible && (
+      {fotoVisible && urlImagen && (
         <img
-          src={urlImagenFactura(factura.id)}
+          src={urlImagen}
           alt="Factura original"
           style={{
             width: '100%',

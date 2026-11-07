@@ -1,4 +1,6 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { claves } from '../services/claves';
 import {
   consultarReporteAnual,
   exportarReporteAnual,
@@ -114,11 +116,19 @@ export default function ReporteAnual({
   onVolver: () => void;
   onAbrirListado: (filtros: FiltrosListadoIniciales) => void;
 }) {
-  const [anioMin, setAnioMin] = useState<number | null>(null);
   const [anio, setAnio] = useState(ANIO_ACTUAL);
-  const [reporte, setReporte] = useState<ReporteAnualDto | null>(null);
-  const [cargando, setCargando] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const consultaAnios = useQuery({
+    queryKey: claves.aniosDisponibles,
+    queryFn: ({ signal }) => obtenerAnioMasAntiguo(signal),
+  });
+  const anioMin = consultaAnios.data ?? null;
+  const consultaReporte = useQuery({
+    queryKey: claves.reporteAnual(anio),
+    queryFn: ({ signal }) => consultarReporteAnual(anio, signal),
+  });
+  const reporte: ReporteAnualDto | null = consultaReporte.data ?? null;
+  const cargando = consultaReporte.isPending;
+  const error = consultaReporte.error instanceof Error ? consultaReporte.error.message : null;
   const [exportando, setExportando] = useState<FormatoExportacion | null>(null);
   const [errorExportacion, setErrorExportacion] = useState<string | null>(null);
   const [agrupacion, setAgrupacion] = useState<Agrupacion>('mensual');
@@ -134,21 +144,6 @@ export default function ReporteAnual({
       setExportando(null);
     }
   }
-
-  useEffect(() => {
-    obtenerAnioMasAntiguo()
-      .then(setAnioMin)
-      .catch(() => setAnioMin(null));
-  }, []);
-
-  useEffect(() => {
-    setCargando(true);
-    setError(null);
-    consultarReporteAnual(anio)
-      .then(setReporte)
-      .catch((err) => setError(err instanceof Error ? err.message : 'No se pudo cargar el reporte'))
-      .finally(() => setCargando(false));
-  }, [anio]);
 
   const IconoVolver = obtenerIcono('volver', tema);
   const grosorTrazo = tema === 'nocturne' ? 1.7 : 1.5;

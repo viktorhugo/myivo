@@ -3,7 +3,7 @@ import { passkeyClient } from '@better-auth/passkey/client';
 import { twoFactorClient } from 'better-auth/plugins/two-factor';
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
-import { API_BASE_URL } from './invoices';
+import { API_BASE_URL } from './config';
 
 /**
  * specs/009: WKWebView descarta la cookie de sesión aunque llegue perfecta
@@ -23,9 +23,14 @@ import { API_BASE_URL } from './invoices';
  */
 const CLAVE_TOKEN_BEARER = 'cufeo-bearer-token';
 
-async function leerTokenBearer(): Promise<string | undefined> {
+/** Also used by apiFetch (services/api.ts) so every REST call carries the same token, not only Better Auth's. */
+export async function leerTokenBearer(): Promise<string | undefined> {
   const { value } = await Preferences.get({ key: CLAVE_TOKEN_BEARER });
   return value ?? undefined;
+}
+
+export async function borrarTokenBearer(): Promise<void> {
+  await Preferences.remove({ key: CLAVE_TOKEN_BEARER });
 }
 
 /**
@@ -72,7 +77,7 @@ export const authClient = createAuthClient({
             // `set-auth-token` vacío para avisar — si no limpiamos acá, el
             // token viejo (ya inválido) queda guardado y se reenvía en la
             // próxima request.
-            await Preferences.remove({ key: CLAVE_TOKEN_BEARER });
+            await borrarTokenBearer();
           }
         },
       }

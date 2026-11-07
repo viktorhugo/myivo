@@ -1,56 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { authClient } from '../services/auth-client';
+import { mensajeDeErrorApi } from '../services/errores';
 import CampoContraseña from '../theme/CampoContraseña';
 import MarcasEsquina from '../theme/MarcasEsquina';
 import { obtenerIcono } from '../theme/iconos';
 import type { TemaResuelto } from '../theme/useTheme';
 
 type Modo = 'iniciar-sesion' | 'crear-cuenta' | 'verifica-tu-correo' | 'verificar-2fa';
-
-/**
- * Better Auth siempre manda `{ message, code }` en el cuerpo del error
- * (confirmado contra la API real: `curl .../auth/sign-in/email` con
- * credenciales inválidas devuelve exactamente
- * `{"message":"Invalid email or password","code":"INVALID_EMAIL_OR_PASSWORD"}`)
- * — antes esta pantalla mostraba siempre el mismo texto genérico sin importar
- * la causa real. `code` es más confiable que `message` para distinguir casos
- * (no depende del idioma ni de que el texto en inglés no cambie entre versiones).
- *
- * `status >= 500`: CapacitorHttp puede devolver HTML de un proxy roto (502 de
- * un túnel, por ejemplo) en vez de JSON de Better Auth — mostrar ese `message`
- * tal cual sería mostrarle HTML crudo a alguien.
- */
-export function mensajeDeErrorAuth(
-  error: { code?: string | undefined; message?: string | undefined; status?: number | undefined } | null | undefined,
-  mensajePorDefecto: string,
-): string {
-  if (!error) {
-    return mensajePorDefecto;
-  }
-  if (error.status === 429) {
-    return 'Demasiados intentos — esperá unos minutos antes de volver a intentar.';
-  }
-  if (error.status !== undefined && error.status >= 500) {
-    return 'No se pudo conectar con el servidor — probá de nuevo en un momento.';
-  }
-  switch (error.code) {
-    case 'INVALID_EMAIL_OR_PASSWORD':
-      return 'El correo o la contraseña no coinciden.';
-    case 'EMAIL_NOT_VERIFIED':
-      return 'Todavía no verificaste tu correo — revisá tu bandeja de entrada (y la carpeta de spam).';
-    case 'USER_ALREADY_EXISTS':
-    case 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL':
-      return 'Ya existe una cuenta con ese correo.';
-    case 'INVALID_EMAIL':
-      return 'Ese correo no es válido.';
-    case 'PASSWORD_TOO_SHORT':
-      return 'La contraseña es muy corta.';
-    default:
-      // Código que no mapeamos todavía — mostrar el mensaje real (en inglés,
-      // tal como lo manda Better Auth) sigue siendo más útil que el genérico.
-      return error.message || mensajePorDefecto;
-  }
-}
 
 const estiloEnlace = {
   background: 'transparent',
@@ -119,7 +75,7 @@ export default function Login({ tema }: { tema: TemaResuelto }) {
     if (modo === 'iniciar-sesion') {
       const { error: errorSesion } = await authClient.signIn.email({ email: correo, password: contraseña });
       if (errorSesion) {
-        setError(mensajeDeErrorAuth(errorSesion, 'No se pudo iniciar sesión'));
+        setError(mensajeDeErrorApi(errorSesion, 'No se pudo iniciar sesión'));
       }
     } else if (contraseña !== confirmarContraseña) {
       setError('Las contraseñas no coinciden');
@@ -135,7 +91,7 @@ export default function Login({ tema }: { tema: TemaResuelto }) {
         name: correo.split('@')[0] ?? correo,
       });
       if (errorRegistro) {
-        setError(mensajeDeErrorAuth(errorRegistro, 'No se pudo crear la cuenta'));
+        setError(mensajeDeErrorApi(errorRegistro, 'No se pudo crear la cuenta'));
       } else {
         setModo('verifica-tu-correo');
       }
@@ -148,7 +104,7 @@ export default function Login({ tema }: { tema: TemaResuelto }) {
     setError(null);
     const { error: errorPasskey } = await authClient.signIn.passkey();
     if (errorPasskey) {
-      setError(errorPasskey.message ?? 'No se pudo iniciar sesión con el passkey');
+      setError(mensajeDeErrorApi(errorPasskey, 'No se pudo iniciar sesión con el passkey'));
     }
   }
 
@@ -160,7 +116,7 @@ export default function Login({ tema }: { tema: TemaResuelto }) {
       ? await authClient.twoFactor.verifyBackupCode({ code: codigo2FA })
       : await authClient.twoFactor.verifyTotp({ code: codigo2FA });
     if (error2FA) {
-      setError(error2FA.message ?? 'Código inválido');
+      setError(mensajeDeErrorApi(error2FA, 'Código inválido'));
     }
     setEnviando(false);
   }
