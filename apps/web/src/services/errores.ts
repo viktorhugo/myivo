@@ -36,10 +36,20 @@ export function mensajeDeErrorApi(error: DetalleErrorApi | null | undefined, men
       return 'Ese correo no es válido.';
     case 'PASSWORD_TOO_SHORT':
       return 'La contraseña es muy corta.';
+    case 'INVALID_CODE':
+    case 'INVALID_BACKUP_CODE':
+      return 'El código no es correcto — revisalo y probá de nuevo.';
+    case 'OTP_HAS_EXPIRED':
+      return 'El código venció — pedí uno nuevo.';
+    case 'TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE':
+    case 'ACCOUNT_TEMPORARILY_LOCKED':
+      return 'Demasiados intentos fallidos — esperá unos minutos antes de volver a intentar.';
     default:
       break;
   }
-  if (error.status === 401) {
+  // Only the API guard answers 401 without a `code`; every Better Auth 401
+  // (wrong 2FA code, passkey failure) carries one and must keep its own reason.
+  if (error.status === 401 && !error.code) {
     return 'Tu sesión expiró — volvé a iniciar sesión.';
   }
   const mensaje = Array.isArray(error.message) ? error.message.join(', ') : error.message;
