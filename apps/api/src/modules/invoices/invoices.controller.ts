@@ -16,11 +16,14 @@ import {
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { ThrottlerGuard } from '@nestjs/throttler';
+import { TransactionHost } from '@nestjs-cls/transactional';
 import { unlink } from 'node:fs/promises';
 import type { CorreccionManual, Factura, ItemFactura, MarcaPosibleDuplicado } from '@cufeo/domain';
 import type { Response } from 'express';
 import { mimeTypeDeArchivo } from '../../common/mime';
+import { aislarPorUsuario, type PrismaTransactionalAdapter } from '../auth/aislar-por-usuario';
 import { SessionUsuarioGuard } from '../auth/guards/session-usuario.guard';
+import { SinTransaccionAutomatica } from '../auth/rls-transaction.interceptor';
 import { UsuarioId } from '../auth/usuario-id.decorator';
 import { UsuarioService } from '../auth/usuario.service';
 import { ExtractionQueueService } from '../extraction/extraction-queue.service';
@@ -49,6 +52,7 @@ export class InvoicesController {
     private readonly duplicateMatching: DuplicateMatchingService,
     private readonly imagenWeb: ImagenWebService,
     private readonly usuarioService: UsuarioService,
+    private readonly txHost: TransactionHost<PrismaTransactionalAdapter>,
   ) {}
 
   /**
@@ -58,19 +62,19 @@ export class InvoicesController {
    * su resultado — un fallo de extracción posterior nunca afecta esta
    * respuesta.
    *
-   * Auditoría S38 (parcial — ver odd/tasks/mejoras-auditoria-integral.md L
-   * de T5): todas las copias a disco corren primero, en paralelo, ANTES de
-   * tocar la base — antes se intercalaba copia+insert por archivo, lo que
-   * alargaba sin necesidad cuánto tiempo cada copia lenta pasaba dentro de
-   * la transacción de rls-transaction.interceptor.ts (que envuelve todo el
-   * request, archivo-fuera-de-surface para T5 — no se puede excluir esta
-   * ruta de esa transacción desde acá). Esto no elimina el problema de raíz,
-   * lo acota: copias en paralelo en vez de secuenciales, y sin round-trips a
-   * Postgres intercalados entre cada una.
+   * Auditoría S38: todas las copias a disco corren primero, en paralelo,
+   * ANTES de abrir ninguna transacción — `@SinTransaccionAutomatica()` saca
+   * esta ruta del wrap global de rls-transaction.interceptor.ts (que
+   * envuelve todo el request por defecto), así que la copia lenta no
+   * mantiene una conexión Postgres abierta sin necesidad. Recién después
+   * abrimos una transacción propia, acotada a las escrituras reales (mismo
+   * patrón que extraction.processor.ts, que tampoco hereda la del
+   * interceptor por correr fire-and-forget).
    */
   @Post()
   @UseGuards(ThrottlerGuard)
   @UseInterceptors(FilesInterceptor('files'))
+  @SinTransaccionAutomatica()
   async subir(
     @UploadedFiles() files: Express.Multer.File[],
     @UsuarioId() usuarioId: string,
@@ -84,10 +88,13 @@ export class InvoicesController {
         files.map((file) => this.fileStorage.guardarOriginalDesdeArchivo(file.originalname, file.path)),
       );
 
-      const facturas: Factura[] = [];
-      for (const ruta of rutas) {
-        facturas.push(await this.facturaRepository.crear(ruta, usuarioId));
-      }
+      const facturas = await aislarPorUsuario(this.txHost, usuarioId, async () => {
+        const creadas: Factura[] = [];
+        for (const ruta of rutas) {
+          creadas.push(await this.facturaRepository.crear(ruta, usuarioId));
+        }
+        return creadas;
+      });
 
       await Promise.all(
         facturas.map((factura) =>
