@@ -84,7 +84,7 @@ Aceptación: existe un arnés que corre los dos motores sobre un conjunto de doc
 | ID | Specs | Ruta | Estado | Evidencia |
 |---|---|---|---|---|
 | T1 | S3, S4 | inline | hecha | Puerto a `DocumentoFactura` + parser del QR DIAN. RED/GREEN y checks en L4. |
-| T2 | S4 | inline | hecha | Persistir el payload del QR. Migración aplicada a la base de test; **pendiente aplicarla a la de desarrollo** (ver L6). |
+| T2 | S4 | inline | hecha | Persistir el payload del QR. Migración aplicada a test y a desarrollo (ver L6). |
 | T3 | S1 | inline | pendiente | Registro de motores en vez del `switch`, variable de entorno nueva con validación de arranque. |
 | T4 | — | inline | pendiente | Aislar la cola entre archivos e2e (ver L5). Bloquea la confiabilidad de los tests de T7. |
 | T5 | S5 | inline | pendiente | Contrato: JSON Schema generado del zod del dominio + tests de contrato. |
@@ -171,6 +171,10 @@ Honestidad sobre el test-first: acá no se observó RED antes de implementar. El
 
 No se cubrió con test el camino "QR legible de verdad en una imagen": exigiría un generador de QR como dependencia nueva solo para el test, y agregar una dependencia toca el punto 5 de la lista de alto riesgo. El parseo del payload ya está cubierto por los 13 tests unitarios de `qr-dian.spec.ts`; lo que falta es la foto con QR real, que entra naturalmente en el arnés de T9 con facturas de verdad.
 
-**Pendiente del usuario**: aplicar la migración a la base de desarrollo con `npx prisma migrate deploy` desde `apps/api`. Lo intenté y el entorno lo bloqueó por modificar un recurso compartido — es la salvaguarda correcta, la base tiene la cuenta real y las facturas reales. La migración es aditiva (una columna nullable, ningún dato existente se toca), pero la decisión de aplicarla es del usuario. Hasta entonces la API no arranca contra la base de desarrollo.
+Migración a la base de desarrollo: el primer intento lo bloqueó el entorno por modificar un recurso compartido (salvaguarda correcta: ahí viven la cuenta y las facturas reales). El usuario la autorizó explícitamente el 2026-11-08 ("dale no pasa nada haz la migracion de todas formas estamos en desarrollo") y se aplicó.
+
+- El contenedor `myivo-postgres-1` estaba detenido; se levantó con `podman start` (no `compose up`, que apunta al contexto equivocado y crea un duplicado).
+- `npx prisma migrate deploy`: 17 migraciones encontradas, aplicada solo `20261108000000_payload_qr_extraccion_cruda`.
+- Después: `_prisma_migrations` 16 → 17 y nada más. Los 12 conteos de datos idénticos (facturas=1, usuarios=22, sesiones=52, cuentas_auth=22, verificaciones=4, resto en 0). Columna confirmada: `payload_qr / jsonb / nullable=YES`.
 
 Riesgo: item 1 (migraciones). Aditiva y reversible con un `DROP COLUMN`, pero sigue siendo una migración y por eso va en su propio commit.
