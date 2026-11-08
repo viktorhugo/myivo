@@ -1,0 +1,65 @@
+# apps/extractor — deterministic (non-LLM) invoice extraction microservice.
+#
+# It is a pure function over its input: it owns no database, no cache and no
+# state, and it must never connect to Postgres. The Node API remains the only
+# owner of state and of per-user isolation (feature spec S2).
+#
+# Dependencies are kept deliberately small for this slice: the two sources
+# implemented here (the PDF text layer and the already-decoded DIAN QR
+# payload) need no computer vision and no OCR models.
+
+[project]
+name = "cufeo-extractor"
+version = "0.1.0"
+description = "Deterministic invoice extraction service (DIAN QR payload + PDF text layer)"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.120,<0.123",
+    "uvicorn>=0.38,<0.41",
+    "pydantic>=2.12,<3",
+    "pypdfium2>=5.0,<6",
+    # The published JSON Schema is the single source of truth for the
+    # response shape. It is validated at runtime instead of being retyped
+    # here, which is the drift the contract exists to prevent (S5).
+    "jsonschema>=4.26,<5",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0,<10",
+    "httpx>=0.28,<0.29",
+    "ruff>=0.15,<0.16",
+    "mypy>=1.19,<2",
+    "types-jsonschema>=4.26,<5",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/extractor"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.ruff]
+src = ["src", "tests"]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.13"
+mypy_path = "src"
+strict = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+# pypdfium2 ships no type information.
+module = "pypdfium2.*"
+ignore_missing_imports = true

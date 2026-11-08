@@ -318,3 +318,29 @@ Entonces el servicio recibe `{bytes del documento, tipo, payload del QR ya inter
 **Restricción real de disco, que bloquea T7.** La máquina tiene 6.6 GB libres. Una imagen con PaddleOCR y OpenCV pesa del orden de 2-4 GB, y ya hubo un incidente en este proyecto donde un `podman build` dejó el disco en 178 MB. No voy a construir esa imagen sin que el usuario decida. T6 no tiene ese problema: sus dependencias (FastAPI, pypdfium2) son chicas.
 
 Decisión deliberada de no verificar PaddleOCR en caliente todavía: el objetivo de producción es un contenedor linux/amd64, así que una prueba en macOS diría poco de lo que importa, y la prueba que sí importa es justamente la que no cabe en el disco disponible.
+
+### L13 — T6 cerrada: el servicio de extracción determinista, primera rebanada (2026-11-08)
+
+Cubre S2 y S7. Delegada a un escritor acotado por el motivo de contexto, con las tres superficies de edición declaradas (`apps/extractor/**`, `docker-compose.yml`, `.github/workflows/ci.yml`). El diff se verificó contra esas superficies antes de aceptarlo: nada fuera.
+
+`apps/extractor` es un servicio FastAPI sin base de datos, sin estado y sin escritura a disco. `POST /extract` recibe `{document: {contentBase64, type}, qrPayload?}` y devuelve **exactamente un documento del contrato**. Los nombres del `qrPayload` son los españoles de `PayloadQrDian` a propósito, para que el adaptador de T8 reenvíe el resultado de `decodificarQrDeFactura` sin remapear nada.
+
+Códigos: 200 extraído (puede venir todo en null, que es un resultado y no un error), 413 cuerpo sobre 20 MiB, 422 el cuerpo no era lo que decía ser (permanente), 500 defecto del propio servicio (transitorio). Eso le da a T8 lo que necesita para reusar `esErrorTransitorio`.
+
+**Verificación propia, además del spot check.** Lo que reportó el escritor lo volví a correr (60 passed, mypy estricto limpio, ruff limpio), y agregué tres comprobaciones que ninguna de las dos partes había hecho:
+
+1. **El parser de montos, con mis propios casos adversarios**: 19 de 19 correctos, incluidos `1.234.567,89` y `1,234,567.89` (imágenes espejo que de leerse al revés difieren en cinco órdenes de magnitud), `1.500` → 1500 pesos, `$ 19.900` → 19900 pesos, y los rechazos de `1.234.56`, `1.234,5678`, `,50` y `1.`. Este era el archivo de mayor consecuencia: un monto silenciosamente mal es el peor modo de falla del proyecto.
+2. **El cruce de contrato entre lenguajes**: tomé una respuesta real del servicio con un payload de QR de la DIAN y la pasé por el zod de Node. `validarExtraccion`: OK. Y además `verificarCuadreMonetario`: `{cuadra: true, diferenciaCentavos: 0}`. El servicio validaba contra el JSON Schema, que es la proyección; esto cierra el lazo contra la fuente.
+3. **Las dos cosas que harían fallar la imagen nunca construida**: que `extractor.api.app:app` exista a nivel de módulo (el `CMD` de uvicorn lo importa así) y que `EXTRACTOR_CONTRACT_PATH` funcione — probado con el contrato copiado a otra ruta, `/health` responde 200.
+
+**Corrección mía sobre lo entregado**: no había lockfile, así que CI podía resolver versiones distintas a las locales mientras el lado Node sí tiene `pnpm-lock.yaml`. Agregué `uv.lock` y cambié el job a `pip install uv` + `uv sync --frozen` + `uv run`. Instalar uv con pip evita depender de una acción de terceros cuya versión no podía verificar, y `--frozen` convierte el lockfile en tripwire: una dependencia nueva sin lockear no pasa CI. Ensayé la secuencia exacta del job en local: ruff, ruff format, mypy y pytest, todo verde.
+
+Decisiones del escritor que acepté, con su razón: comentarios en español en los dos archivos compartidos (sus convenciones ya son españolas) e inglés bajo `apps/extractor/`; `mem_limit` en vez de `deploy.resources.limits`, porque este proyecto despliega con Podman y ahí `deploy:` se ignora en silencio — un límite que se cree puesto y no lo está es peor que ninguno; la tarifa de IVA se deriva del monto del QR contra `ValFac` y se refuta cuando no hay base para dividir, en vez de inventar una tarifa; `items: []` y `múltiplesDocumentos: false` siempre, porque ninguna fuente determinista de esta rebanada puede saberlos.
+
+**Lo que NO está probado, y es el riesgo real**: la imagen nunca se construyó, por los 6.6 GB de disco. El Dockerfile está revisado y sus dos puntos de falla más probables verificados fuera del contenedor, pero la imagen base, el `pip install` interno, la combinación `read_only: true` + `PYTHONDONTWRITEBYTECODE` y el comando del healthcheck no se ejecutaron en ninguna parte.
+
+Tamaño: ~2060 líneas autoradas, muy por encima de la heurística de ~400. Es un servicio nuevo completo con sus tests y su documentación, que es la unidad coherente más chica acá; no se partió artificialmente.
+
+Scratch del escritor (`/tmp/extractor-scratch.v2dEM7`, 144 MB) borrado por el padre. El `.venv` y las cachés dentro de `apps/extractor/` quedan: están en su `.gitignore` y son el entorno de desarrollo, no scratch.
+
+Riesgo: item 5 (agrega un contenedor a `docker-compose.yml` y un job a CI, y la imagen nunca se construyó) e item 2 (un listener nuevo que parsea archivos subidos por cualquier usuario — mitigado con: sin puerto publicado, uid 1002 no privilegiado, `cap_drop: ALL`, `no-new-privileges`, rootfs de solo lectura, tope de 20 MiB de cuerpo y de 5 páginas de lectura).

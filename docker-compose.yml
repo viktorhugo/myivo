@@ -83,6 +83,58 @@ services:
       retries: 5
       start_period: 60s
 
+  # Extracción determinista (sin LLM): QR DIAN + capa de texto del PDF. La
+  # API la elige con EXTRACTION_ENGINE; el motor por defecto sigue siendo el
+  # LLM, así que este contenedor puede estar caído sin afectar el arranque de
+  # `api` y por eso NO aparece en su `depends_on`.
+  extractor:
+    build:
+      # Contexto en la raíz: la imagen tiene que llevarse
+      # contracts/extraccion-factura.schema.json, que vive fuera de la app.
+      context: .
+      dockerfile: apps/extractor/Dockerfile
+    restart: unless-stopped
+    networks:
+      - cufeo_internal
+    # Sin `ports:` — solo alcanzable por `api` a través de `cufeo_internal`
+    # como http://extractor:8000 (mismo criterio que la BD y que `api`). No
+    # tiene autenticación propia: su única defensa es no ser alcanzable.
+    #
+    # Sin `env_file` ni DATABASE_URL a propósito: el servicio no tiene base de
+    # datos ni estado, y no debe poder conectarse a Postgres nunca (spec S2).
+    # El proceso corre como `extractor` (uid 1002, apps/extractor/Dockerfile).
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # No escribe en disco: todo se calcula desde el cuerpo de la petición.
+    # /tmp en memoria porque el intérprete y las librerías de parseo lo
+    # esperan escribible.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    # `mem_limit` y no `deploy.resources.limits`: esto no es un stack de
+    # Swarm, y este proyecto despliega con Podman, donde `deploy:` se ignora
+    # en silencio — un límite que no se aplica es peor que no tenerlo, porque
+    # se cree puesto. 512 MB cubre FastAPI + PDFium con holgura; el motor OCR
+    # de la tarea siguiente necesitará subirlo, y ese es justamente el aviso
+    # que este límite debe dar (spec S7).
+    mem_limit: 512m
+    # Lista solo DESPUÉS de que el proceso puede atender de verdad: GET
+    # /health responde 503 hasta que el contrato publicado está cargado.
+    # `python -c` porque la imagen slim no trae curl (mismo motivo que el
+    # `node -e` de `api`).
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   # One-shot: volumes created while api/caddy ran as root keep root-owned
   # files, and the non-root processes could no longer write invoices or renew
   # certificates. Hands them to node (1000, Dockerfile.api) and caddy (1001,
