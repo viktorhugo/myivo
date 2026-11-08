@@ -1,15 +1,47 @@
 import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { TransactionHost } from '@nestjs-cls/transactional';
 import { PgBoss } from 'pg-boss';
 import type { Env } from '../../config/env.schema';
+import { aislarPorUsuario, type PrismaTransactionalAdapter } from '../auth/aislar-por-usuario';
+import { FacturaRepository } from '../invoices/factura.repository';
+import { TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
 import { ExtractionProcessor } from './extraction.processor';
 
-export const COLA_EXTRACCION = 'extraccion-factura';
+/**
+ * Nombre versionado (auditoría F4): la cola necesita `policy: 'exclusive'`
+ * para que `singletonKey` deduplique de verdad, y la política es inmutable —
+ * `createQueue` hace `ON CONFLICT DO NOTHING` y `updateQueue` ni siquiera
+ * acepta `policy` (verificado en pg-boss 12.38.1: plans.js `create_queue`,
+ * types.d.ts `UpdateQueueOptions`). Una cola ya creada con la política vieja
+ * se quedaría en `standard` para siempre y la deduplicación fallaría en
+ * silencio. Un nombre nuevo evita eso sin borrar nada: los trabajos que
+ * hayan quedado en la cola vieja los reencola solo el barrido de arranque
+ * (recuperacion-arranque.service.ts), que los busca por estado en la tabla
+ * `facturas`, no en la cola.
+ */
+export const COLA_EXTRACCION = 'extraccion-factura-v2';
+
+/**
+ * Cola de fallidos (auditoría F3). pg-boss copia acá el trabajo recién
+ * cuando se agotaron sus reintentos (plans.js `failJobsBody`: pasa a `failed`
+ * y de ahí al dead letter solo si `retry_count >= retry_limit`). Es el único
+ * punto donde se sabe que ya no habrá otro intento, así que es donde la
+ * factura se marca `fallida`.
+ */
+export const COLA_EXTRACCION_FALLIDA = 'extraccion-factura-v2-fallida';
 
 export interface TrabajoExtraccion {
   facturaId: string;
   usuarioId: string;
 }
+
+/**
+ * Tope de vida del trabajo, deliberadamente por encima del peor caso real:
+ * 3 intentos del SDK (1 + 2 reintentos internos) × TIMEOUT_PROVEEDOR_MS, más
+ * margen para decodificar la imagen y escribir en la base.
+ */
+const EXPIRACION_TRABAJO_SEGUNDOS = (TIMEOUT_PROVEEDOR_MS / 1000) * 3 + 120;
 
 /**
  * Auditoría S12 — cola persistente sobre el mismo Postgres (pg-boss, sin
@@ -19,15 +51,14 @@ export interface TrabajoExtraccion {
  * proceso se reinicia a mitad de una extracción, el trabajo sigue en la
  * tabla de pg-boss y se retoma solo — antes se perdía sin dejar rastro.
  *
- * `ExtractionProcessor.procesar()` nunca lanza (ver su propio comentario):
- * siempre termina en un estado final de Factura (extraída/necesita_revisión/
- * fallida/varias_facturas). Por eso el handler de abajo tampoco lanza en el
- * camino normal — el "éxito" del trabajo para pg-boss solo certifica que el
- * proceso no murió a mitad de camino, nunca que la extracción haya salido
- * bien; eso ya lo decide el estado de la Factura, no pg-boss. El reintento de
- * pg-boss (`retryLimit`/`retryBackoff`) protege justo el caso que antes no
- * existía: un crash del proceso deja el trabajo "activo" hasta que vence
- * `expireInSeconds`, y recién ahí pg-boss lo marca para reintento.
+ * `ExtractionProcessor.procesar()` solo lanza ante un fallo transitorio
+ * (auditoría F3): el handler de abajo deja que suba y pg-boss reintenta con
+ * backoff, con la factura todavía en `procesando`. Cualquier otro fallo lo
+ * resuelve el processor dejando la factura en `fallida` sin lanzar — el
+ * "éxito" del trabajo para pg-boss nunca significa que la extracción haya
+ * salido bien, eso lo dice el estado de la Factura. Cuando los reintentos se
+ * agotan, el trabajo cae en `COLA_EXTRACCION_FALLIDA` y ahí se marca
+ * `fallida`.
  *
  * pg-boss usa el rol real de conexión (`DATABASE_URL`), no `cufeo_app` (ver
  * aislar-por-usuario.ts) — crea y mantiene su propio schema (`pgboss`),
@@ -39,12 +70,16 @@ export interface TrabajoExtraccion {
 export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(ExtractionQueueService.name);
   private readonly boss: PgBoss;
+  private readonly concurrencia: number;
 
   constructor(
     private readonly extractionProcessor: ExtractionProcessor,
+    private readonly facturaRepository: FacturaRepository,
+    private readonly txHost: TransactionHost<PrismaTransactionalAdapter>,
     configService: ConfigService<Env, true>,
   ) {
     this.boss = new PgBoss({ connectionString: configService.get('DATABASE_URL', { infer: true }) });
+    this.concurrencia = configService.get('EXTRACTION_MAX_CONCURRENCY', { infer: true });
   }
 
   async onModuleInit(): Promise<void> {
@@ -54,12 +89,59 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
     await this.boss.start();
     // Idempotente (pg-boss hace `ON CONFLICT DO NOTHING` internamente) — hace
     // falta llamarlo explícitamente, `work()`/`send()` no crean la cola solos.
-    await this.boss.createQueue(COLA_EXTRACCION);
-    await this.boss.work<TrabajoExtraccion>(COLA_EXTRACCION, async (trabajos) => {
-      for (const trabajo of trabajos) {
-        await this.extractionProcessor.procesar(trabajo.data.facturaId, trabajo.data.usuarioId);
+    await this.boss.createQueue(COLA_EXTRACCION_FALLIDA);
+    await this.boss.createQueue(COLA_EXTRACCION, {
+      // Con `exclusive`, un `singletonKey` repetido no entra mientras el
+      // anterior siga vivo (índice único sobre (name, singleton_key) para
+      // estados <= active, o sea created/retry/active) — es lo que impide
+      // que el barrido de arranque duplique un trabajo que sigue corriendo.
+      policy: 'exclusive',
+      deadLetter: COLA_EXTRACCION_FALLIDA,
+    });
+    await this.verificarPoliticaDeCola();
+
+    // `localConcurrency` es la única barrera de concurrencia (auditoría F1):
+    // sin esto pg-boss trae de a 1 trabajo por vez (su default), y toda la
+    // extracción corría en serie por más que EXTRACTION_MAX_CONCURRENCY
+    // dijera otra cosa. Acotar acá (y no después de tomar el trabajo) es lo
+    // correcto: un trabajo no fetcheado no consume su `expireInSeconds`.
+    await this.boss.work<TrabajoExtraccion>(
+      COLA_EXTRACCION,
+      { localConcurrency: this.concurrencia },
+      async (trabajos) => {
+        for (const trabajo of trabajos) {
+          await this.extractionProcessor.procesar(trabajo.data.facturaId, trabajo.data.usuarioId);
+        }
+      },
+    );
+
+    await this.boss.work<TrabajoExtraccion>(COLA_EXTRACCION_FALLIDA, async (trabajos) => {
+      for (const { data } of trabajos) {
+        this.logger.error(
+          `Extracción agotó sus reintentos para factura ${data.facturaId} — se marca fallida`,
+        );
+        await aislarPorUsuario(this.txHost, data.usuarioId, () =>
+          this.facturaRepository.actualizarEstado(data.facturaId, data.usuarioId, 'fallida'),
+        );
       }
     });
+  }
+
+  /**
+   * La política de una cola ya creada es inmutable (ver COLA_EXTRACCION). Si
+   * por lo que sea esta cola existiera con otra política, la deduplicación
+   * por `singletonKey` no haría nada — mejor decirlo fuerte en el log que
+   * dejar que falle en silencio y pagar extracciones duplicadas.
+   */
+  private async verificarPoliticaDeCola(): Promise<void> {
+    const cola = await this.boss.getQueue(COLA_EXTRACCION);
+    if (cola && cola.policy !== 'exclusive') {
+      this.logger.error(
+        `La cola ${COLA_EXTRACCION} existe con policy="${cola.policy}" en vez de "exclusive": ` +
+          'la deduplicación por singletonKey NO está activa y una factura puede extraerse dos veces. ' +
+          'Para corregirlo hay que borrar la cola (deleteQueue) con el sistema detenido, o usar un nombre nuevo.',
+      );
+    }
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -67,16 +149,27 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
   }
 
   /**
-   * `expireInSeconds` generoso: una extracción real llama a un proveedor LLM
-   * y puede tardar bastante — un valor corto marcaría como "colgado" (y
-   * dispararía un reintento duplicado) un trabajo que en realidad sigue
-   * corriendo bien.
+   * `singletonKey` = la factura (auditoría F4): con la política `exclusive`
+   * de la cola, encolar dos veces la misma factura mientras la primera sigue
+   * viva no crea un segundo trabajo. Sin esto, el barrido de arranque
+   * duplicaba extracciones que todavía estaban corriendo — doble costo de
+   * LLM, y un segundo intento sobre una factura ya terminal fallaba la
+   * transición (409) y se reintentaba al pedo.
+   *
+   * `expireInSeconds` tiene que ser MAYOR que lo que puede tardar el trabajo
+   * completo, o pg-boss lo da por colgado y lanza un duplicado mientras el
+   * primero sigue vivo. El peor caso lo manda el proveedor:
+   * TIMEOUT_PROVEEDOR_MS por intento × los reintentos internos del SDK, más
+   * la decodificación de la imagen y las consultas. Antes eran 300 s con un
+   * timeout de SDK de 10 min por defecto: el trabajo vencía antes que la
+   * llamada que estaba esperando.
    */
   async encolar(facturaId: string, usuarioId: string): Promise<void> {
-    await this.boss.send(
-      COLA_EXTRACCION,
-      { facturaId, usuarioId } satisfies TrabajoExtraccion,
-      { retryLimit: 2, retryBackoff: true, expireInSeconds: 300 },
-    );
+    await this.boss.send(COLA_EXTRACCION, { facturaId, usuarioId } satisfies TrabajoExtraccion, {
+      retryLimit: 2,
+      retryBackoff: true,
+      expireInSeconds: EXPIRACION_TRABAJO_SEGUNDOS,
+      singletonKey: facturaId,
+    });
   }
 }

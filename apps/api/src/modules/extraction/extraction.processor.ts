@@ -19,10 +19,9 @@ import { DuplicateMatchingService } from '../invoices/duplicate-matching.service
 import { FacturaRepository } from '../invoices/factura.repository';
 import { FileStorageService } from '../invoices/file-storage.service';
 import { decodificarCufeDesdeQr } from './cufe-decoder';
-import { EXTRACTION_CONCURRENCY_LIMITER } from './extraction-concurrency.token';
+import { esErrorTransitorio } from './errores-transitorios';
 import { VERSION_PROMPT_EXTRACCION } from './extraction-prompt';
 import { INVOICE_EXTRACTOR } from './invoice-extractor.token';
-import type { Limitador } from './limitador-concurrencia';
 import { esPdf, renderizarPrimeraPagina } from './pdf-decoder';
 
 /**
@@ -36,8 +35,16 @@ import { esPdf, renderizarPrimeraPagina } from './pdf-decoder';
  * cola; para cuando corre, la request HTTP que lo encoló (y la transacción
  * de rls-transaction.interceptor.ts que la envolvía) ya terminó hace rato.
  * Por eso abre sus propias transacciones con aislarPorUsuario() en vez de
- * heredar ninguna — specs/006-multi-usuario research.md § 3. En al menos
- * cuatro puntos separados, no una sola transacción para todo el método: la
+ * heredar ninguna — specs/006-multi-usuario research.md § 3.
+ *
+ * FR-011 (`EXTRACTION_MAX_CONCURRENCY`) ya no se aplica acá con un semáforo
+ * propio: lo impone la cola (`localConcurrency` en extraction-queue.service.ts,
+ * auditoría F1). Un semáforo DESPUÉS de tomar el trabajo era peor que
+ * inútil — pg-boss ya lo había marcado `active` y su `expireInSeconds`
+ * corría mientras el trabajo esperaba un turno en memoria, así que un lote
+ * grande podía vencer trabajos que ni siquiera habían empezado.
+ *
+ * Las transacciones son varias, no una sola para todo el método: la
  * transición a `procesando` debe quedar visible (COMMIT) de inmediato, antes
  * de la llamada lenta al proveedor de extracción — si todo fuera una sola
  * transacción, nadie vería "procesando" hasta que la extracción completa
@@ -57,7 +64,6 @@ export class ExtractionProcessor {
     private readonly duplicateMatching: DuplicateMatchingService,
     private readonly usuarioService: UsuarioService,
     private readonly txHost: TransactionHost<PrismaTransactionalAdapter>,
-    @Inject(EXTRACTION_CONCURRENCY_LIMITER) private readonly limite: Limitador,
     configService: ConfigService<Env, true>,
   ) {
     const proveedor = configService.get('EXTRACTION_PROVIDER', { infer: true });
@@ -66,32 +72,38 @@ export class ExtractionProcessor {
   }
 
   /**
-   * Nunca lanza — cualquier fallo (red, validación, lo que sea) termina en
-   * `fallida` (FR-013); el llamador no necesita su propio try/catch.
+   * Lanza SOLO ante un fallo transitorio (auditoría F3: rate limit,
+   * sobrecarga o corte de red — ver errores-transitorios.ts), para que el
+   * worker de la cola lo propague y pg-boss reintente con backoff dejando la
+   * factura en `procesando`. Cualquier otro fallo termina en `fallida`
+   * (FR-013) sin lanzar, igual que antes.
+   *
+   * Antes esto decía "nunca lanza", pero la primera transacción de abajo
+   * quedaba fuera del try/catch: un fallo ahí ya se propagaba igual, en
+   * contra de lo que prometía el comentario. Ahora toda la secuencia está
+   * cubierta y la clasificación decide quién se propaga.
    *
    * La transición a `procesando` es condicional: si el llamador ya la hizo
    * (p. ej. `POST /invoices/:id/reprocess`, que transiciona antes de
    * responder para que el frontend vea el estado intermedio en vez de solo
    * el resultado final), repetirla lanzaría por ser `procesando -> procesando`,
    * una transición no definida en la máquina de estados.
-   *
-   * Esa transición corre SIN el límite de concurrencia de abajo — a
-   * propósito (FR-011/FR-014, specs/007-despliegue-produccion): en un lote
-   * grande, el usuario debe ver las 80 facturas pasar a "procesando" de
-   * inmediato, no ver 77 quedarse en "recibida" esperando su turno. Solo la
-   * llamada cara al proveedor de extracción (`procesarExtraccion`) respeta
-   * `EXTRACTION_MAX_CONCURRENCY`.
    */
   async procesar(facturaId: string, usuarioId: string): Promise<void> {
-    const actual = await aislarPorUsuario(this.txHost, usuarioId, async () => {
-      const factura = await this.facturaRepository.obtenerPorId(facturaId, usuarioId);
-      if (factura && factura.estado !== 'procesando') {
-        await this.facturaRepository.actualizarEstado(facturaId, usuarioId, 'procesando');
-      }
-      return factura;
-    });
+    let actual: Factura | null;
+    try {
+      actual = await aislarPorUsuario(this.txHost, usuarioId, async () => {
+        const factura = await this.facturaRepository.obtenerPorId(facturaId, usuarioId);
+        if (factura && factura.estado !== 'procesando') {
+          await this.facturaRepository.actualizarEstado(facturaId, usuarioId, 'procesando');
+        }
+        return factura;
+      });
+    } catch (error) {
+      return this.manejarFallo(facturaId, usuarioId, error);
+    }
 
-    return this.limite(() => this.procesarExtraccion(facturaId, usuarioId, actual));
+    return this.procesarExtraccion(facturaId, usuarioId, actual);
   }
 
   private async procesarExtraccion(
@@ -217,14 +229,32 @@ export class ExtractionProcessor {
         }
       }
     } catch (error) {
-      this.logger.error(
-        `Extracción fallida para factura ${facturaId}`,
-        error instanceof Error ? error.stack : String(error),
-      );
-      await aislarPorUsuario(this.txHost, usuarioId, () =>
-        this.facturaRepository.actualizarEstado(facturaId, usuarioId, 'fallida'),
-      );
+      await this.manejarFallo(facturaId, usuarioId, error);
     }
+  }
+
+  /**
+   * Auditoría F3. Un fallo transitorio se propaga tal cual: el worker de la
+   * cola lo deja subir y pg-boss reintenta con backoff, con la factura
+   * todavía en `procesando` — marcarla `fallida` acá le mentiría al usuario
+   * sobre algo que el sistema va a reintentar solo. Cuando se acaban los
+   * reintentos, el trabajo cae en la cola de fallidos y recién ahí se marca
+   * `fallida` (ver extraction-queue.service.ts).
+   */
+  private async manejarFallo(facturaId: string, usuarioId: string, error: unknown): Promise<void> {
+    const transitorio = esErrorTransitorio(error);
+    this.logger.error(
+      `Extracción ${transitorio ? 'con fallo transitorio (se reintenta)' : 'fallida'} para factura ${facturaId}`,
+      error instanceof Error ? error.stack : String(error),
+    );
+
+    if (transitorio) {
+      throw error;
+    }
+
+    await aislarPorUsuario(this.txHost, usuarioId, () =>
+      this.facturaRepository.actualizarEstado(facturaId, usuarioId, 'fallida'),
+    );
   }
 
   private async extraerYValidar(imagen: Buffer): Promise<ExtractedInvoiceData> {

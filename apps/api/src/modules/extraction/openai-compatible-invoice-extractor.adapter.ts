@@ -8,7 +8,7 @@ import {
   EXTRACTION_USER_MESSAGE,
   parsearJsonDeRespuesta,
 } from './extraction-prompt';
-import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION } from './extraction-adapter-shared';
+import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION, TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
 
 /**
  * Adaptador genérico de `InvoiceExtractor` para proveedores que exponen una
@@ -74,6 +74,7 @@ export class OpenAICompatibleInvoiceExtractorAdapter implements InvoiceExtractor
     this.client = new OpenAI({
       apiKey: configService.get(preset.apiKeyEnvVar, { infer: true }),
       baseURL: preset.baseURL,
+      timeout: TIMEOUT_PROVEEDOR_MS,
     });
     this.modelo = configService.get('EXTRACTION_MODEL', { infer: true });
   }

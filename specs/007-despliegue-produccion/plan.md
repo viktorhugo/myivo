@@ -101,7 +101,7 @@ apps/api/
 │   │   │   ├── invoices.module.ts    # MulterModule.registerAsync — límites de tamaño/cantidad (FR-012/013)
 │   │   │   └── factura.repository.ts # frontera BigInt↔number (aDominio, obtenerItems, agregados)
 │   │   ├── extraction/
-│   │   │   └── extraction.module.ts  # + limitador de concurrencia (limitador-concurrencia.ts, sin librería externa) alrededor del despacho (FR-011)
+│   │   │   └── extraction.module.ts  # concurrencia (FR-011) vía EXTRACTION_MAX_CONCURRENCY como localConcurrency de pg-boss (tasks.md T020, actualizado 2026-11) — limitador-concurrencia.ts ya no existe
 │   │   └── arranque/                 # NUEVO módulo — recuperación de facturas "procesando" al iniciar (US4)
 │   └── ...
 └── ...

@@ -8,7 +8,7 @@ import {
   EXTRACTION_USER_MESSAGE,
   parsearJsonDeRespuesta,
 } from './extraction-prompt';
-import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION } from './extraction-adapter-shared';
+import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION, TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
 
 /**
  * Adaptador de `InvoiceExtractor` sobre Claude API — research.md § 3 y § 10.
@@ -36,7 +36,10 @@ export class ClaudeInvoiceExtractorAdapter implements InvoiceExtractor {
   private readonly modelo: string;
 
   constructor(configService: ConfigService<Env, true>) {
-    this.client = new Anthropic({ apiKey: configService.get('ANTHROPIC_API_KEY', { infer: true }) });
+    this.client = new Anthropic({
+      apiKey: configService.get('ANTHROPIC_API_KEY', { infer: true }),
+      timeout: TIMEOUT_PROVEEDOR_MS,
+    });
     this.modelo = configService.get('EXTRACTION_MODEL', { infer: true });
   }
 

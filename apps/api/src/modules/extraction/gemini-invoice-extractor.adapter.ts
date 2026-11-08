@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { extractedInvoiceDataSchema, type ExtractedInvoiceData, type InvoiceExtractor } from '@cufeo/domain';
 import type { Env } from '../../config/env.schema';
 import { EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_MESSAGE, parsearJsonDeRespuesta } from './extraction-prompt';
-import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION } from './extraction-adapter-shared';
+import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION, TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
 
 /**
  * Adaptador de `InvoiceExtractor` sobre Google Gemini — research.md § 10.
@@ -26,7 +26,10 @@ export class GeminiInvoiceExtractorAdapter implements InvoiceExtractor {
   private readonly modelo: string;
 
   constructor(configService: ConfigService<Env, true>) {
-    this.client = new GoogleGenAI({ apiKey: configService.get('GEMINI_API_KEY', { infer: true }) });
+    this.client = new GoogleGenAI({
+      apiKey: configService.get('GEMINI_API_KEY', { infer: true }),
+      httpOptions: { timeout: TIMEOUT_PROVEEDOR_MS },
+    });
     this.modelo = configService.get('EXTRACTION_MODEL', { infer: true });
   }
 

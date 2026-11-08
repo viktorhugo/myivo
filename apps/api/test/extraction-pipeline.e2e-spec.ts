@@ -12,7 +12,7 @@ import { DuplicateMatchingService } from '../src/modules/invoices/duplicate-matc
 import { FacturaRepository } from '../src/modules/invoices/factura.repository';
 import { FileStorageService } from '../src/modules/invoices/file-storage.service';
 import { ExtractionProcessor } from '../src/modules/extraction/extraction.processor';
-import { ExtractionQueueService } from '../src/modules/extraction/extraction-queue.service';
+import { COLA_EXTRACCION, ExtractionQueueService } from '../src/modules/extraction/extraction-queue.service';
 import { INVOICE_EXTRACTOR } from '../src/modules/extraction/invoice-extractor.token';
 import { RecuperacionArranqueService } from '../src/modules/arranque/recuperacion-arranque.service';
 
@@ -163,6 +163,151 @@ describe('Pipeline de extracción: cola persistente y aislamiento de fallas (aud
       await appRecuperacion.close();
     }
   });
+
+  /**
+   * Auditoría F1: `boss.work()` sin opciones trae de a 1 trabajo por vez (el
+   * default de pg-boss), así que un lote entero se extraía en serie por más
+   * que `EXTRACTION_MAX_CONCURRENCY` dijera 3. Esto mide el solapamiento
+   * real: con la cola limitada a 1, el máximo simultáneo nunca pasa de 1.
+   */
+  it('la cola procesa varias facturas en paralelo, no de a una (F1)', async () => {
+    const facturas = await Promise.all([crearFacturaConArchivo(), crearFacturaConArchivo(), crearFacturaConArchivo()]);
+
+    let simultaneas = 0;
+    let picoSimultaneas = 0;
+    const extractorLento = jest.fn().mockImplementation(async () => {
+      simultaneas++;
+      picoSimultaneas = Math.max(picoSimultaneas, simultaneas);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      simultaneas--;
+      return DATOS_EXTRAIDOS_VALIDOS;
+    });
+    extractorFalso.extract = extractorLento;
+
+    try {
+      await Promise.all(facturas.map((facturaId) => extractionQueue.encolar(facturaId, usuarioId)));
+      for (const facturaId of facturas) {
+        expect(['extraída', 'necesita_revisión']).toContain(await esperarEstadoTerminal(facturaId));
+      }
+      expect(picoSimultaneas).toBeGreaterThan(1);
+    } finally {
+      extractorFalso.extract = jest.fn().mockResolvedValue(DATOS_EXTRAIDOS_VALIDOS);
+    }
+  }, 30_000);
+
+  /**
+   * Auditoría F3: antes cualquier excepción dejaba la factura en `fallida`,
+   * así que un 429/529 del proveedor la quemaba en el primer intento en vez
+   * de dejar que la cola reintentara.
+   */
+  describe('fallos transitorios vs permanentes (F3)', () => {
+    it('un 529 del proveedor se propaga para que la cola reintente, y la factura NO queda fallida', async () => {
+      const facturaId = await crearFacturaConArchivo();
+      const sobrecarga = Object.assign(new Error('Overloaded'), { status: 529 });
+      extractorFalso.extract = jest.fn().mockRejectedValue(sobrecarga);
+
+      try {
+        await expect(extractionProcessor.procesar(facturaId, usuarioId)).rejects.toThrow('Overloaded');
+
+        const factura = await aislarPorUsuario(txHost, usuarioId, () =>
+          facturaRepository.obtenerPorId(facturaId, usuarioId),
+        );
+        expect(factura?.estado).toBe('procesando');
+      } finally {
+        extractorFalso.extract = jest.fn().mockResolvedValue(DATOS_EXTRAIDOS_VALIDOS);
+      }
+    });
+
+    it('una respuesta que no pasa la validación del dominio va directo a fallida, sin reintentos', async () => {
+      const facturaId = await crearFacturaConArchivo();
+      // `totalCentavos` con decimales: `validarExtraccion` lo rechaza. Volver
+      // a pedir lo mismo daría el mismo resultado, así que no se reintenta.
+      extractorFalso.extract = jest
+        .fn()
+        .mockResolvedValue({ ...DATOS_EXTRAIDOS_VALIDOS, totalCentavos: 10_000.5 });
+
+      try {
+        await expect(extractionProcessor.procesar(facturaId, usuarioId)).resolves.toBeUndefined();
+
+        const factura = await aislarPorUsuario(txHost, usuarioId, () =>
+          facturaRepository.obtenerPorId(facturaId, usuarioId),
+        );
+        expect(factura?.estado).toBe('fallida');
+      } finally {
+        extractorFalso.extract = jest.fn().mockResolvedValue(DATOS_EXTRAIDOS_VALIDOS);
+      }
+    });
+  });
+
+  /**
+   * Auditoría F4: el barrido de arranque reencolaba sin `singletonKey`,
+   * aunque el trabajo original siguiera vivo — dos extracciones de la misma
+   * factura, con doble costo de LLM.
+   */
+  it('encolar dos veces la misma factura no crea un segundo trabajo (F4)', async () => {
+    const facturaId = await crearFacturaConArchivo();
+    // Bloquea al worker para que el primer trabajo siga vivo (created/active)
+    // mientras se encola el segundo: es la ventana exacta que F4 describe.
+    let liberar = (): void => {};
+    const bloqueo = new Promise<void>((resolve) => {
+      liberar = resolve;
+    });
+    extractorFalso.extract = jest.fn().mockImplementation(async () => {
+      await bloqueo;
+      return DATOS_EXTRAIDOS_VALIDOS;
+    });
+
+    try {
+      await extractionQueue.encolar(facturaId, usuarioId);
+      await extractionQueue.encolar(facturaId, usuarioId);
+
+      const [{ total }] = await prisma.$queryRaw<{ total: bigint }[]>`
+        SELECT count(*) AS total FROM pgboss.job
+        WHERE name = ${COLA_EXTRACCION} AND data->>'facturaId' = ${facturaId}
+      `;
+      expect(Number(total)).toBe(1);
+    } finally {
+      liberar();
+      extractorFalso.extract = jest.fn().mockResolvedValue(DATOS_EXTRAIDOS_VALIDOS);
+      await esperarEstadoTerminal(facturaId);
+    }
+  }, 30_000);
+
+  /**
+   * La otra mitad de F4, y la que de verdad fija el `singletonKey`: bajo la
+   * política `exclusive`, los trabajos SIN clave colisionan todos entre sí
+   * (el índice único es sobre `(name, COALESCE(singleton_key, ''))`), así que
+   * olvidarse de la clave no "desactiva" la deduplicación: la vuelve global y
+   * deja una sola extracción viva en todo el sistema. Verificado: sin
+   * `singletonKey`, este test falla y el de arriba pasa igual.
+   */
+  it('dos facturas distintas sí generan dos trabajos: la deduplicación es por factura, no global (F4)', async () => {
+    const [primera, segunda] = await Promise.all([crearFacturaConArchivo(), crearFacturaConArchivo()]);
+
+    let liberar = (): void => {};
+    const bloqueo = new Promise<void>((resolve) => {
+      liberar = resolve;
+    });
+    extractorFalso.extract = jest.fn().mockImplementation(async () => {
+      await bloqueo;
+      return DATOS_EXTRAIDOS_VALIDOS;
+    });
+
+    try {
+      await extractionQueue.encolar(primera, usuarioId);
+      await extractionQueue.encolar(segunda, usuarioId);
+
+      const [{ total }] = await prisma.$queryRaw<{ total: bigint }[]>`
+        SELECT count(*) AS total FROM pgboss.job
+        WHERE name = ${COLA_EXTRACCION} AND data->>'facturaId' IN (${primera}, ${segunda})
+      `;
+      expect(Number(total)).toBe(2);
+    } finally {
+      liberar();
+      extractorFalso.extract = jest.fn().mockResolvedValue(DATOS_EXTRAIDOS_VALIDOS);
+      await Promise.all([esperarEstadoTerminal(primera), esperarEstadoTerminal(segunda)]);
+    }
+  }, 30_000);
 
   async function esperarEstadoTerminal(facturaId: string): Promise<string | undefined> {
     const ESTADOS_TERMINALES = new Set(['extraída', 'necesita_revisión', 'fallida', 'varias_facturas']);
