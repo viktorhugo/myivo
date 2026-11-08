@@ -14,6 +14,7 @@ import {
   type ItemFactura,
   type IvaTarifa,
   type MedioPago,
+  type PayloadQrDian,
   type ResultadoValidacionDian,
   type TipoDocumento,
 } from '@cufeo/domain';
@@ -151,6 +152,8 @@ export interface ExtraccionCrudaInput {
   jsonCrudo: unknown;
   versionPrompt: string;
   versionModelo: string;
+  /** Payload del QR ya interpretado, o `null` si el documento no traía uno legible. */
+  payloadQr: PayloadQrDian | null;
 }
 
 /** Resumen de la validación DIAN más reciente de una factura — contracts/api.md, specs/003-validacion-dian. */
@@ -545,6 +548,7 @@ export class FacturaRepository {
         jsonCrudo: datos.jsonCrudo as Prisma.InputJsonValue,
         versionPrompt: datos.versionPrompt,
         versionModelo: datos.versionModelo,
+        payloadQr: datos.payloadQr === null ? Prisma.DbNull : (datos.payloadQr as unknown as Prisma.InputJsonValue),
       },
     });
   }

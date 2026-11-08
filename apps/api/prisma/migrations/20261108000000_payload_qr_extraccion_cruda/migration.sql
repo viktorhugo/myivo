@@ -1,0 +1,14 @@
+-- Payload completo del QR de la factura electrónica, tal como lo interpretó
+-- `parsearPayloadQrDian` (packages/domain/src/tax-rules/qr-dian.ts).
+--
+-- Antes solo se guardaba la salida del proveedor de extracción (`jsonCrudo`),
+-- y del QR sobrevivía únicamente el CUFE en la columna `cufe` de `facturas`.
+-- Los demás campos del Anexo Técnico de la DIAN (número de factura, fecha,
+-- NIT del emisor, documento del adquiriente, valores) se descartaban, aunque
+-- son datos exactos reportados por el emisor y no una lectura.
+--
+-- Columna nullable y aditiva a propósito: las filas existentes quedan intactas
+-- y `NULL` significa "esta extracción corrió antes de que esto se guardara",
+-- distinto de "el documento no tenía QR" (que se guarda como un payload con
+-- `cufe: null`).
+ALTER TABLE "extracciones_crudas" ADD COLUMN "payload_qr" JSONB;

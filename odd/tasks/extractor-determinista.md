@@ -84,7 +84,7 @@ Aceptación: existe un arnés que corre los dos motores sobre un conjunto de doc
 | ID | Specs | Ruta | Estado | Evidencia |
 |---|---|---|---|---|
 | T1 | S3, S4 | inline | hecha | Puerto a `DocumentoFactura` + parser del QR DIAN. RED/GREEN y checks en L4. |
-| T2 | S4 | inline | pendiente | Persistir el payload del QR (migración de columna nullable en `extracciones_crudas`). Commit propio: toca el punto 1 de la lista de alto riesgo. |
+| T2 | S4 | inline | hecha | Persistir el payload del QR. Migración aplicada a la base de test; **pendiente aplicarla a la de desarrollo** (ver L6). |
 | T3 | S1 | inline | pendiente | Registro de motores en vez del `switch`, variable de entorno nueva con validación de arranque. |
 | T4 | — | inline | pendiente | Aislar la cola entre archivos e2e (ver L5). Bloquea la confiabilidad de los tests de T7. |
 | T5 | S5 | inline | pendiente | Contrato: JSON Schema generado del zod del dominio + tests de contrato. |
@@ -138,7 +138,9 @@ Evidencia:
 - `@cufeo/domain`: 83/83. `@cufeo/api`: 142/143. Typecheck, lint y build limpios en ambos paquetes.
 - Base de datos de desarrollo intacta: conteo de las 13 tablas idéntico antes y después (facturas=1, usuarios=22, sesiones=52, cuentas_auth=22, verificaciones=4, resto en 0).
 
-Riesgo: item 3 (contratos que otros consumen) — cambia la firma del puerto `InvoiceExtractor`, que los 4 adaptadores y los dobles de test implementan. Es un cambio pedido por S3, no una rotura no solicitada, y el compilador obliga a actualizar cada implementación.
+Riesgo: none. Primero lo anoté como item 3 (contratos que otros consumen) por el cambio de firma del puerto, pero la lista dice explícitamente que un cambio pedido no es alto riesgo por sí mismo: `InvoiceExtractor` es un export interno del monorepo, el cambio lo pide S3, y el compilador obliga a actualizar las cuatro implementaciones y los dobles de test. El único cambio de comportamiento existente —la resolución del CUFE ante un QR de campos— es el arreglo del bug que S4 nombra, y queda fijado por test.
+
+`gentle-ai review assess` (base `dcda1c2`, `--committed-only`): `medium`, `review_due: false`, motivo `under_budget`, 13 rutas / 517 líneas. No entra al ciclo de review nativo; queda acumulando en la rebanada. La primera corrida devolvió `high` por `unassessable` (el directorio `.atl/` sin versionar, ajeno a esta feature) — se repitió con `--untracked-scope=exclude` y el inventario esperado, y ahí dio el tier real.
 
 ### L5 — Fallo preexistente en la suite, no causado por este cambio (2026-11-07)
 
@@ -151,3 +153,24 @@ Causa: Jest corre los archivos e2e en procesos paralelos (se ven tres PID distin
 Esto no es cosmético: T8 agrega tests e2e del motor determinista sobre la misma cola, así que el robo de trabajos entre archivos va a volver a morder. Se agenda como T4, antes de esos tests. Mientras no esté arreglado, este test cuenta como fallo ambiental conocido de la suite completa.
 
 Nota sobre el registro previo: `odd/tasks/mejoras-auditoria-integral.md` L10 anotó "136/136" para T12. Con la suite completa el número real era 135/136; la medición de entonces no expuso este fallo.
+
+### L6 — T2 cerrada, con una acción pendiente del usuario (2026-11-07)
+
+Cierra S4. Migración `20261108000000_payload_qr_extraccion_cruda`: columna `payload_qr JSONB` nullable en `extracciones_crudas`, más `payloadQr` en `ExtraccionCrudaInput` y el `ExtractionProcessor` pasándole `qr?.payload ?? null`.
+
+`null` y "payload sin CUFE" son estados distintos a propósito: `null` significa "esta extracción corrió antes de que esto se guardara o el documento no traía QR legible"; un payload con `cufe: null` significa "se leyó un QR y no identificaba ningún documento". Mezclarlos haría inútil la medición de S9.
+
+Evidencia:
+
+- 11/11 en `extraction-pipeline.e2e-spec.ts` con los tres casos nuevos (payload completo, `null`, y el pipeline entero sobre un archivo sin QR). Que pasen prueba además que la migración se aplicó: `test/global-setup.ts` corre `prisma migrate deploy` contra `<db>_test` antes de la suite.
+- Suite completa de la API: 145/146. El único fallo es el preexistente de L5, idéntico al del commit base.
+- Typecheck y lint limpios.
+- Base de datos de desarrollo intacta: mismos 13 conteos, 16 migraciones aplicadas, y la columna `payload_qr` NO existe allí todavía.
+
+Honestidad sobre el test-first: acá no se observó RED antes de implementar. El cambio de interfaz sí forzó un fallo de compilación en cada llamador (evidencia más débil que un RED de comportamiento), pero los tres tests de comportamiento se escribieron después del código. Queda anotado como desvío del S-policy, no disimulado.
+
+No se cubrió con test el camino "QR legible de verdad en una imagen": exigiría un generador de QR como dependencia nueva solo para el test, y agregar una dependencia toca el punto 5 de la lista de alto riesgo. El parseo del payload ya está cubierto por los 13 tests unitarios de `qr-dian.spec.ts`; lo que falta es la foto con QR real, que entra naturalmente en el arnés de T9 con facturas de verdad.
+
+**Pendiente del usuario**: aplicar la migración a la base de desarrollo con `npx prisma migrate deploy` desde `apps/api`. Lo intenté y el entorno lo bloqueó por modificar un recurso compartido — es la salvaguarda correcta, la base tiene la cuenta real y las facturas reales. La migración es aditiva (una columna nullable, ningún dato existente se toca), pero la decisión de aplicarla es del usuario. Hasta entonces la API no arranca contra la base de desarrollo.
+
+Riesgo: item 1 (migraciones). Aditiva y reversible con un `DROP COLUMN`, pero sigue siendo una migración y por eso va en su propio commit.

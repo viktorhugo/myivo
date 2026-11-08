@@ -199,6 +199,11 @@ export class ExtractionProcessor {
           jsonCrudo: datos,
           versionPrompt: VERSION_PROMPT_EXTRACCION,
           versionModelo: this.versionModelo,
+          // Se guarda el payload completo, no solo el CUFE que termina en la
+          // Factura: es la única forma de auditar después qué traía el QR de
+          // verdad y de medir cuánto de una factura se puede resolver sin
+          // modelo (S9 del documento de la feature).
+          payloadQr: qr?.payload ?? null,
         });
 
         const necesitaRevision = this.necesitaRevision(datos, cufeOrigen);

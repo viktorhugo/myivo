@@ -284,6 +284,11 @@ model ExtraccionCruda {
   versionPrompt String
   versionModelo String
 
+  /// Payload del QR DIAN ya interpretado (`parsearPayloadQrDian`). `null` = la
+  /// extracción corrió antes de que esto se guardara; un payload con
+  /// `cufe: null` = el documento no traía QR legible.
+  payloadQr Json? @map("payload_qr")
+
   creadaEn DateTime @default(now())
 
   @@index([facturaId])

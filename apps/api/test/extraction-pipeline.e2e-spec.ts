@@ -96,6 +96,61 @@ describe('Pipeline de extracción: cola persistente y aislamiento de fallas (aud
     return factura.id;
   }
 
+  /**
+   * El payload del QR DIAN se guarda junto a la salida cruda del proveedor
+   * (columna `payload_qr`): es la única forma de auditar después qué traía el
+   * QR de verdad, y de medir cuánto de una factura se resuelve sin modelo.
+   * `null` y "payload sin CUFE" son casos distintos y deben distinguirse.
+   */
+  describe('payload del QR persistido en extracciones_crudas', () => {
+    it('guarda el payload completo tal como se interpretó', async () => {
+      const facturaId = await crearFacturaConArchivo();
+      const payloadQr = {
+        campos: { NumFac: '323200000129', NitFac: '700085371', ValTolFac: '1785000.00' },
+        urlConsulta: 'https://catalogo-vpfe.dian.gov.co/document/searchqr?documentkey=abc',
+        cufe: 'abc',
+      };
+
+      await aislarPorUsuario(txHost, usuarioId, () =>
+        facturaRepository.registrarExtraccionCruda(facturaId, {
+          jsonCrudo: DATOS_EXTRAIDOS_VALIDOS,
+          versionPrompt: 'prueba',
+          versionModelo: 'prueba',
+          payloadQr,
+        }),
+      );
+
+      const fila = await prisma.extraccionCruda.findFirst({ where: { facturaId } });
+      expect(fila?.payloadQr).toEqual(payloadQr);
+    });
+
+    it('guarda null cuando el documento no traía un QR legible', async () => {
+      const facturaId = await crearFacturaConArchivo();
+
+      await aislarPorUsuario(txHost, usuarioId, () =>
+        facturaRepository.registrarExtraccionCruda(facturaId, {
+          jsonCrudo: DATOS_EXTRAIDOS_VALIDOS,
+          versionPrompt: 'prueba',
+          versionModelo: 'prueba',
+          payloadQr: null,
+        }),
+      );
+
+      const fila = await prisma.extraccionCruda.findFirst({ where: { facturaId } });
+      expect(fila?.payloadQr).toBeNull();
+    });
+
+    it('el pipeline completo deja el payload en null para un archivo sin QR', async () => {
+      const facturaId = await crearFacturaConArchivo();
+
+      await extractionProcessor.procesar(facturaId, usuarioId);
+
+      const fila = await prisma.extraccionCruda.findFirst({ where: { facturaId } });
+      expect(fila).not.toBeNull();
+      expect(fila?.payloadQr).toBeNull();
+    });
+  });
+
   it('un fallo en detectarYRegistrar no deshace el resultado de la extracción ya guardado (S13)', async () => {
     const facturaId = await crearFacturaConArchivo();
 
