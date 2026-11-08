@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { TransactionHost } from '@nestjs-cls/transactional';
-import type { ExtractedInvoiceData, InvoiceExtractor } from '@cufeo/domain';
+import {
+  parsearPayloadQrDian,
+  PAYLOAD_QR_SIN_DATOS,
+  type ExtractedInvoiceData,
+  type InvoiceExtractor,
+} from '@cufeo/domain';
+import * as cufeDecoder from '../src/modules/extraction/cufe-decoder';
 import { AppModule } from '../src/app.module';
 import { AUTH, type Auth } from '../src/modules/auth/auth';
 import { aislarPorUsuario, type PrismaTransactionalAdapter } from '../src/modules/auth/aislar-por-usuario';
@@ -140,14 +146,40 @@ describe('Pipeline de extracción: cola persistente y aislamiento de fallas (aud
       expect(fila?.payloadQr).toBeNull();
     });
 
-    it('el pipeline completo deja el payload en null para un archivo sin QR', async () => {
+    it('el pipeline completo deja el payload vacío (no null) para un archivo sin QR', async () => {
       const facturaId = await crearFacturaConArchivo();
 
       await extractionProcessor.procesar(facturaId, usuarioId);
 
       const fila = await prisma.extraccionCruda.findFirst({ where: { facturaId } });
       expect(fila).not.toBeNull();
-      expect(fila?.payloadQr).toBeNull();
+      // Vacío, no null: `null` significa "fila anterior a que la columna
+      // existiera". Si los dos casos quedaran en null no se podría distinguir
+      // "se buscó QR y no había" de "nunca se registró".
+      expect(fila?.payloadQr).toEqual(PAYLOAD_QR_SIN_DATOS);
+    });
+
+    it('el pipeline completo guarda el payload interpretado cuando sí hay QR', async () => {
+      const facturaId = await crearFacturaConArchivo();
+      const payload = parsearPayloadQrDian(
+        `NumFac:323200000129\nNitFac:700085371\nCUFE:${'a'.repeat(64)}`,
+      );
+      const espiaQr = jest
+        .spyOn(cufeDecoder, 'decodificarQrDeFactura')
+        .mockResolvedValueOnce({ texto: 'irrelevante', payload });
+
+      await extractionProcessor.procesar(facturaId, usuarioId);
+
+      const fila = await prisma.extraccionCruda.findFirst({ where: { facturaId } });
+      expect(fila?.payloadQr).toEqual(payload);
+      // Y el CUFE del QR gana sobre el impreso, como ya exigía FR-008.
+      const factura = await aislarPorUsuario(txHost, usuarioId, () =>
+        facturaRepository.obtenerPorId(facturaId, usuarioId),
+      );
+      expect(factura?.cufe).toBe('a'.repeat(64));
+      expect(factura?.cufeOrigen).toBe('qr');
+
+      espiaQr.mockRestore();
     });
   });
 

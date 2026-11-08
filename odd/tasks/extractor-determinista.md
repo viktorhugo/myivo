@@ -152,6 +152,8 @@ Causa: Jest corre los archivos e2e en procesos paralelos (se ven tres PID distin
 
 Esto no es cosmético: T8 agrega tests e2e del motor determinista sobre la misma cola, así que el robo de trabajos entre archivos va a volver a morder. Se agenda como T4, antes de esos tests. Mientras no esté arreglado, este test cuenta como fallo ambiental conocido de la suite completa.
 
+Corrección a lo que escribí primero acá: dije "reproducible, no flake". Es impreciso. Falló 2 de 2 corridas en ese momento y después pasó (ver L7, 147/147). Es una **carrera** que gana seguido pero no siempre, no un fallo determinista. La causa diagnosticada no cambia; lo que cambia es que no se puede usar como semáforo.
+
 Nota sobre el registro previo: `odd/tasks/mejoras-auditoria-integral.md` L10 anotó "136/136" para T12. Con la suite completa el número real era 135/136; la medición de entonces no expuso este fallo.
 
 ### L6 — T2 cerrada, con una acción pendiente del usuario (2026-11-07)
@@ -178,3 +180,21 @@ Migración a la base de desarrollo: el primer intento lo bloqueó el entorno por
 - Después: `_prisma_migrations` 16 → 17 y nada más. Los 12 conteos de datos idénticos (facturas=1, usuarios=22, sesiones=52, cuentas_auth=22, verificaciones=4, resto en 0). Columna confirmada: `payload_qr / jsonb / nullable=YES`.
 
 Riesgo: item 1 (migraciones). Aditiva y reversible con un `DROP COLUMN`, pero sigue siendo una migración y por eso va en su propio commit.
+
+### L7 — Review nativo del commit de la migración: aprobado, y sus dos avisos corregidos (2026-11-08)
+
+Consentimiento `granted` dado por el usuario. Lineage `review-44ee2c84a62b4568`, lentes `review-risk` y `review-reliability`, acknowledgement exacto ejecutado (`gentle-ai.review-acknowledged/v1`, `authority: burned`).
+
+Nota de proceso: el preflight original (`review-d1e496d99b597a5f`) quedó obsoleto porque commiteé el documento ODD DESPUÉS de congelar el candidato, y el documento era una de sus rutas. No se reconstruyó ningún comando a mano: se re-consultó STATUS, que ofreció un target fresco. Lección para el resto de la feature: congelar el candidato recién cuando no queden escrituras pendientes en sus rutas.
+
+Resultado: `state: approved`, cero hallazgos en `review-risk`, dos avisos no bloqueantes en `review-reliability`. Ambos corregidos como trabajo aparte, después del acknowledgement:
+
+**`R3-null-semantics-conflated`** (`extraction.processor.ts`) — el aviso tenía razón y era una contradicción mía. El comentario de la migración y el del schema decían que `NULL` significa "fila anterior a la columna" y que un documento sin QR se guarda como payload con `cufe: null`; el código escribía `qr?.payload ?? null`, colapsando los dos casos. El contrato de datos se contradecía a sí mismo y la medición de S9 habría quedado ciega.
+
+Arreglo: nuevo `PAYLOAD_QR_SIN_DATOS` congelado en el dominio, y el processor guarda ese payload vacío cuando no hay QR legible. `NULL` queda reservado de verdad para las filas anteriores a la migración. El SQL de la migración NO se tocó —ya está aplicado y Prisma guarda su checksum— y además su comentario ahora describe el comportamiento real.
+
+**`R3-no-nonnull-pipeline-coverage`** (`extraction-pipeline.e2e-spec.ts`) — ningún test corría el processor sobre un documento CON QR, así que la rama que guarda el payload no estaba probada de punta a punta. Arreglo sin dependencias nuevas: `jest.spyOn` sobre `cufeDecoder.decodificarQrDeFactura` (el mismo patrón que ya usa `documento-factura.spec.ts` con `pdf-decoder`) para inyectar un payload interpretado de verdad por `parsearPayloadQrDian`. El test verifica el payload persistido y además que el CUFE del QR gane sobre el impreso, como ya exigía FR-008. Sigue faltando la foto con QR real, que entra en T9 con facturas de verdad.
+
+Evidencia: `@cufeo/domain` 83/83, `@cufeo/api` **147/147 (suite completa, cero fallos)**, typecheck y lint limpios en ambos paquetes. Base de desarrollo intacta: 17 migraciones y los 12 conteos de datos sin cambio.
+
+Riesgo: none. Cambia cómo se escribe una columna recién creada que ningún lector consume todavía, y el nuevo comportamiento queda fijado por dos tests.

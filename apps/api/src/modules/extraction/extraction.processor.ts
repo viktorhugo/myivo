@@ -4,6 +4,7 @@ import { TransactionHost } from '@nestjs-cls/transactional';
 import {
   clasificarDocumento,
   evaluarElegibilidad2026,
+  PAYLOAD_QR_SIN_DATOS,
   UMBRAL_CONFIANZA_BAJA,
   validarExtraccion,
   verificarCuadreMonetario,
@@ -203,7 +204,12 @@ export class ExtractionProcessor {
           // Factura: es la única forma de auditar después qué traía el QR de
           // verdad y de medir cuánto de una factura se puede resolver sin
           // modelo (S9 del documento de la feature).
-          payloadQr: qr?.payload ?? null,
+          //
+          // Sin QR legible va el payload vacío, NO `null`: `null` queda
+          // reservado para las filas anteriores a que esta columna existiera.
+          // Con `null` en los dos casos no se podría distinguir "se buscó y no
+          // había nada" de "nunca se registró".
+          payloadQr: qr?.payload ?? PAYLOAD_QR_SIN_DATOS,
         });
 
         const necesitaRevision = this.necesitaRevision(datos, cufeOrigen);

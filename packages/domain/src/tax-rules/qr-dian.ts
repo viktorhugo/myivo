@@ -44,6 +44,21 @@ export interface PayloadQrDian {
 }
 
 /**
+ * Resultado de haber buscado un QR y no haber conseguido ningún dato de él
+ * (no había QR, o era ilegible, o no era de facturación electrónica).
+ *
+ * Existe para que el almacenamiento pueda distinguir "se buscó y no había
+ * nada" de "nunca se registró": una columna en `NULL` significa lo segundo
+ * (filas anteriores a que esto se guardara). Colapsar los dos casos haría
+ * inútil medir cuánto de una factura se resuelve sin modelo.
+ */
+export const PAYLOAD_QR_SIN_DATOS: PayloadQrDian = Object.freeze({
+  campos: Object.freeze({}),
+  urlConsulta: null,
+  cufe: null,
+});
+
+/**
  * Parsea el contenido textual de un QR. Nunca lanza: un QR ilegible o ajeno
  * a la facturación electrónica es el caso normal, no un error.
  */
