@@ -29,6 +29,22 @@ export async function decodificarQrDeFactura(
   try {
     const imagen = await documento.imagen();
     pixeles = await (await decodificarImagen(imagen))
+      // `normalize()` estira el rango de luminancia a 0-255 antes de que jsQR
+      // mire los píxeles. Sin esto, una tirilla térmica desvaída o una foto
+      // mal iluminada no se lee: jsQR binariza con un umbral y un QR
+      // aplastado en el gris medio le queda plano.
+      //
+      // Medido sobre 28 variantes degradadas del mismo QR DIAN (rotación,
+      // perspectiva, ruido, sombra, escala, JPEG malo): 25/28 sin normalizar,
+      // 27/28 con esto. Los decodificadores de OpenCV y zxing-cpp dieron
+      // 28/28 y 26/28 en el mismo corpus — un caso de diferencia, que no
+      // justifica mantener un segundo lector de QR en otro lenguaje.
+      // Ninguno de los tres devolvió nunca un texto incorrecto.
+      //
+      // Va acá y no en `decodificarImagenAJpeg`: ese alimenta a los modelos
+      // de visión, que leen bien una imagen de bajo contraste y a los que
+      // normalizar les cambiaría lo que ven sin que nadie lo haya pedido.
+      .normalize()
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });

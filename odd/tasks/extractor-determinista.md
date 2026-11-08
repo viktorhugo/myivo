@@ -79,6 +79,22 @@ Nadie sabe todavía qué tan bien le va al motor determinista con facturas reale
 
 Aceptación: existe un arnés que corre los dos motores sobre un conjunto de documentos y reporta precisión por campo, para decidir con números. No se declara el motor determinista "mejor" o "peor" en ninguna documentación sin esa medición.
 
+### S10 — Extraer TODA la información de la factura, no solo lo que hoy se persiste
+
+Petición del usuario (2026-11-08):
+
+> "jarvis tambien vamos a tener que agregar otra tarea para poder sacar toda la informacion de la factura para poder hacer varias clasificaciones y validaciones para futuras tareas"
+
+Hoy el contrato (`extractedInvoiceDataSchema`) se queda con lo que el producto actual necesita: comercio, NIT, fecha, montos, medio de pago, adquiriente, CUFE, ítems y confianza. Una factura real trae bastante más que eso, y varias cosas que ya se descartan serían la base de clasificaciones y validaciones futuras.
+
+Esta spec queda ABIERTA a propósito: todavía no está decidido qué campos entran. Antes de ampliar el contrato hace falta saber qué trae de verdad una factura del usuario, y eso lo responde la instrumentación de T9, no una lista escrita de memoria. Candidatos identificados hasta ahora, sin compromiso:
+
+- Del QR DIAN, que ya se persiste completo desde T2 pero no se mapea: `NumFac` (número de factura), `HorFac` (hora separada de la fecha), y la URL de consulta del catálogo.
+- De la representación gráfica: régimen tributario del emisor, resolución de facturación, dirección y ciudad, teléfono, rango de numeración autorizado, forma y medio de pago de la DIAN, plazo, retenciones (ReteFuente, ReteIVA, ReteICA), descuentos, propina discriminada, código de barras, y el detalle por ítem (código, unidad de medida, descuento, IVA por línea).
+- Derivados que hoy se recalculan en cada consulta en vez de guardarse.
+
+Aceptación: ningún campo entra al contrato sin (a) evidencia de que aparece en facturas reales del usuario, (b) un consumidor concreto que lo necesite, y (c) su propia regla de confianza. Agregar campos "porque podrían servir" es justo lo que convierte un contrato en un basurero.
+
 ## Tasks
 
 | ID | Specs | Ruta | Estado | Evidencia |
@@ -344,3 +360,32 @@ Tamaño: ~2060 líneas autoradas, muy por encima de la heurística de ~400. Es u
 Scratch del escritor (`/tmp/extractor-scratch.v2dEM7`, 144 MB) borrado por el padre. El `.venv` y las cachés dentro de `apps/extractor/` quedan: están en su `.gitignore` y son el entorno de desarrollo, no scratch.
 
 Riesgo: item 5 (agrega un contenedor a `docker-compose.yml` y un job a CI, y la imagen nunca se construyó) e item 2 (un listener nuevo que parsea archivos subidos por cualquier usuario — mitigado con: sin puerto publicado, uid 1002 no privilegiado, `cap_drop: ALL`, `no-new-privileges`, rootfs de solo lectura, tope de 20 MiB de cuerpo y de 5 páginas de lectura).
+
+### L14 — Node vs Python para decodificar el QR: medido, no opinado (2026-11-08)
+
+Pregunta del usuario: cuál es mejor para decodificar el QR, Node o Python, para una aplicación robusta. Se midió en vez de responder de memoria.
+
+**Método.** Se generó un corpus de 34 imágenes del MISMO QR DIAN (dos familias: payload de campos clave-valor y payload de solo URL) con las degradaciones de una foto real de factura: limpio, escala 3x y 2x, rotación 5/15/45/90°, desenfoque leve y fuerte, perspectiva leve y media, ruido gaussiano, bajo contraste, sombra lateral, JPEG de calidad 18, y dos combinaciones. Las mismas imágenes se pasaron por los tres candidatos: jsQR sobre sharp (lo que ya usa el proyecto, por el camino real de `cufe-decoder.ts`), `cv2.QRCodeDetector` y `zxing-cpp`.
+
+**Defecto del corpus, encontrado y corregido.** Las variantes rotadas estaban recortando las esquinas del QR, donde viven los patrones de localización — rotaba dentro del mismo lienzo. Eran imágenes imposibles, no difíciles, y los tres motores fallaban en ellas. Regeneradas con lienzo expandido, los tres dan 6/6 en rotación. Se excluyeron esas 6 del conteo final. Sin esa corrección la conclusión habría sido "todos fallan con rotación", que es falso.
+
+**Resultado sobre las 28 imágenes válidas:**
+
+| Motor | Aciertos | Texto incorrecto | Tiempo |
+|---|---|---|---|
+| jsQR sobre sharp, como estaba | 25/28 | 0 | 36 ms |
+| jsQR + `normalize()` | **27/28** | 0 | 41 ms |
+| `cv2.QRCodeDetector` (Python) | **28/28** | 0 | 41 ms |
+| `zxing-cpp` (Python) | 26/28 | 0 | 6 ms |
+
+**El dato más importante no es el conteo: ningún motor devolvió nunca un texto incorrecto.** Cero en los tres, en las 28 variantes. Un CUFE mal leído que pareciera válido sería mucho peor que no leerlo, y ninguna de las tres librerías tiene ese modo de falla. `cv2.wechat_qrcode` quedó fuera: devolvió 0/34 porque necesita archivos de modelo que la rueda headless no trae.
+
+**Decisión: el QR se queda en Node.** La diferencia real entre la mejor opción de cada lenguaje es UN caso de 28 (ruido gaussiano fuerte sobre el payload de campos). Pagar por ese caso un salto de red, un segundo lector de QR que mantener en otro lenguaje, y que la lectura del QR dependa de un contenedor que el propio `docker-compose.yml` permite que esté caído, no se sostiene. El lenguaje no era la palanca.
+
+**Mejora implementada, que sí salió de medir:** `normalize()` antes de jsQR, en `cufe-decoder.ts`. Estira el rango de luminancia a 0-255 y recupera los dos casos de bajo contraste — que es exactamente lo que produce una tirilla térmica desvaída o una foto mal iluminada. 25/28 → 27/28 con una línea. Va solo en el camino del QR y no en `decodificarImagenAJpeg`: ese alimenta a los modelos de visión, que leen bien una imagen de bajo contraste y a los que normalizar les cambiaría lo que ven sin que nadie lo haya pedido.
+
+RED observado antes de implementar: el test del fixture de bajo contraste falla y los otros dos pasan. GREEN después. Fixtures nuevos en `apps/api/test/fixtures/`: `qr-bajo-contraste.png` (1418 bytes, rango de gris 111-188) y `sin-qr.png` (186 bytes).
+
+Suite completa de la API: 171/171, 24 de 24 suites.
+
+Riesgo: none. Cambia solo el preprocesamiento del camino de lectura de QR, en la dirección de leer MÁS QR de los que leía, y queda fijado por tres tests.
