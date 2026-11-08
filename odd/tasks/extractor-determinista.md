@@ -85,8 +85,8 @@ Aceptación: existe un arnés que corre los dos motores sobre un conjunto de doc
 |---|---|---|---|---|
 | T1 | S3, S4 | inline | hecha | Puerto a `DocumentoFactura` + parser del QR DIAN. RED/GREEN y checks en L4. |
 | T2 | S4 | inline | hecha | Persistir el payload del QR. Migración aplicada a test y a desarrollo (ver L6). |
-| T3 | S1 | inline | pendiente | Registro de motores en vez del `switch`, variable de entorno nueva con validación de arranque. |
-| T4 | — | inline | pendiente | Aislar la cola entre archivos e2e (ver L5). Bloquea la confiabilidad de los tests de T7. |
+| T3 | S1 | inline | hecha | Registro de motores + `EXTRACTION_ENGINE` con validación por motor. Ver L8. |
+| T4 | — | inline | en curso | Aislar la cola entre archivos e2e (ver L5/L8). Ya bloquea la verificación, no solo los tests futuros. |
 | T5 | S5 | inline | pendiente | Contrato: JSON Schema generado del zod del dominio + tests de contrato. |
 | T6 | S2, S7 | delegada | pendiente | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino QR + capa de texto de PDF. |
 | T7 | S6 | delegada | pendiente | Camino OCR: OpenCV + PaddleOCR + reglas de parseo colombianas con sus tests. |
@@ -198,3 +198,37 @@ Arreglo: nuevo `PAYLOAD_QR_SIN_DATOS` congelado en el dominio, y el processor gu
 Evidencia: `@cufeo/domain` 83/83, `@cufeo/api` **147/147 (suite completa, cero fallos)**, typecheck y lint limpios en ambos paquetes. Base de desarrollo intacta: 17 migraciones y los 12 conteos de datos sin cambio.
 
 Riesgo: none. Cambia cómo se escribe una columna recién creada que ningún lector consume todavía, y el nuevo comportamiento queda fijado por dos tests.
+
+### L8 — T3 cerrada: registro de motores y `EXTRACTION_ENGINE` (2026-11-08)
+
+Cierra S1. El `switch` sobre `EXTRACTION_PROVIDER` que vivía en `extraction.module.ts` se movió a `motor-llm.ts`, y el módulo ahora solo resuelve `REGISTRO_MOTORES[motor]`. El módulo no conoce ningún motor concreto.
+
+La promesa de "agregar otra implementación es fácil" no queda en la prosa: la sostiene el compilador. Un motor nuevo necesita exactamente tres cosas, y cada una tiene un `satisfies Record<ExtractionEngine, ...>` que rompe el build si falta:
+
+1. un id en `config/extraction-engines.ts` (`EXTRACTION_ENGINE_IDS`),
+2. su fábrica en `registro-motores.ts`,
+3. sus requisitos de entorno en `REQUISITOS_POR_MOTOR` de `env.schema.ts`.
+
+El enum de `EXTRACTION_ENGINE` se deriva de `EXTRACTION_ENGINE_IDS`, así que registrar un motor lo habilita en la variable de entorno sin tocar el esquema.
+
+Dos decisiones que vale aclarar:
+
+- `EXTRACTION_ENGINE` y `EXTRACTION_PROVIDER` quedan separadas a propósito. La primera elige la IMPLEMENTACIÓN; la segunda elige el proveedor dentro del motor `llm`. Un motor sin modelo de lenguaje no mira `EXTRACTION_PROVIDER` para nada.
+- Los requisitos de entorno se validan POR MOTOR, no globalmente. Antes el esquema exigía siempre la API key del proveedor activo; con un motor sin LLM eso haría fallar el arranque por una credencial que nunca se usaría.
+
+Hoy `EXTRACTION_ENGINE_IDS` tiene un solo valor, `llm`. Eso es deliberado: no se registra un motor `deterministic` que todavía no existe. El valor entra en T8, junto con el adaptador que lo implementa.
+
+Se borró `apiKeyDelProveedorActivo()` de `env.schema.ts`: no tenía ningún llamador, y su comentario ("`superRefine` ya lo exige al arranque") dejaba de ser cierto al volverse la validación condicional por motor.
+
+Cambio de mensaje: la validación que faltaba una API key decía `Requerida porque EXTRACTION_PROVIDER="x"` y ahora dice `Requerida porque EXTRACTION_ENGINE="llm" y EXTRACTION_PROVIDER="x"`. Ningún test asertaba el texto anterior (se verificó por grep). El cambio es necesario: con dos ejes de configuración, nombrar solo uno deja al lector sin saber por qué se le pide esa clave.
+
+Evidencia:
+
+- RED observado antes de implementar (`Cannot find module './extraction-engines'`), GREEN después: 7/7 en `env.schema.spec.ts`.
+- `motor-llm.spec.ts` nuevo, 8/8: fija a qué adaptador va cada uno de los 7 proveedores y que `deepseek` se rechaza. Es la protección diferencial del `switch` movido, que no tenía ningún test.
+- Suite completa de la API: 160/162. Los 2 fallos son de la carrera de la cola (L5), en un archivo que T3 no toca; ese archivo aislado da 12/12.
+- Typecheck y lint limpios.
+
+Riesgo: item 3 (contratos que otros consumen) — `EXTRACTION_ENGINE` es una variable de configuración nueva, pero tiene default y nada que funcionara antes deja de funcionar. Lo que sí cambió para un consumidor es el texto del error de arranque, que no estaba fijado por ningún test. Se declara acá en vez de pasarlo por alto.
+
+La carrera de la cola pasó de 1 a 2 tests fallando al sumar dos suites. Ya no es un fallo ambiental anotado para después: está degradando la verificación de cada tarea. T4 pasa a ser lo siguiente.

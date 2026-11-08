@@ -1,4 +1,12 @@
 import { z } from 'zod';
+import { EXTRACTION_ENGINE_IDS, type ExtractionEngine } from './extraction-engines';
+
+/**
+ * Qué implementación de extracción se usa. El enum se deriva de
+ * `EXTRACTION_ENGINE_IDS`, así que registrar un motor nuevo lo habilita acá
+ * sin tocar esta línea.
+ */
+export const extractionEngineSchema = z.enum(EXTRACTION_ENGINE_IDS);
 
 /**
  * Proveedor de extracción activo (FR-031, research.md § 10). Agregar un
@@ -74,6 +82,8 @@ const baseEnvSchema = z.object({
   // Explicit cap for JSON bodies (Express default is 100kb, implicit).
   JSON_BODY_LIMIT: z.string().min(1).default('100kb'),
 
+  EXTRACTION_ENGINE: extractionEngineSchema.default('llm'),
+  // Solo lo mira el motor `llm` — ver motor-llm.ts.
   EXTRACTION_PROVIDER: extractionProviderSchema.default('claude'),
   EXTRACTION_MODEL: z.string().min(1).default('claude-sonnet-5'),
   // FR-011 (US3): cuántas extracciones corren a la vez como máximo — sin
@@ -95,15 +105,34 @@ const baseEnvSchema = z.object({
   OPENROUTER_API_KEY: z.string().min(1).optional(),
 });
 
+/**
+ * Qué exige del entorno cada motor de extracción. Separado por motor porque
+ * los requisitos no se solapan: pedirle a un motor sin modelo de lenguaje la
+ * API key de un proveedor de LLM haría fallar el arranque por una credencial
+ * que nunca va a usar.
+ *
+ * El `satisfies Record<ExtractionEngine, ...>` obliga a declarar los
+ * requisitos de todo motor que se registre — un motor nuevo no puede colarse
+ * sin decir qué configuración necesita.
+ */
+const REQUISITOS_POR_MOTOR = {
+  llm: (config: z.infer<typeof baseEnvSchema>, ctx: z.RefinementCtx) => {
+    const claveRequerida = API_KEY_POR_PROVEEDOR[config.EXTRACTION_PROVIDER];
+    if (!config[claveRequerida]) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [claveRequerida],
+        message: `Requerida porque EXTRACTION_ENGINE="llm" y EXTRACTION_PROVIDER="${config.EXTRACTION_PROVIDER}"`,
+      });
+    }
+  },
+} as const satisfies Record<
+  ExtractionEngine,
+  (config: z.infer<typeof baseEnvSchema>, ctx: z.RefinementCtx) => void
+>;
+
 export const envSchema = baseEnvSchema.superRefine((config, ctx) => {
-  const claveRequerida = API_KEY_POR_PROVEEDOR[config.EXTRACTION_PROVIDER];
-  if (!config[claveRequerida]) {
-    ctx.addIssue({
-      code: 'custom',
-      path: [claveRequerida],
-      message: `Requerida porque EXTRACTION_PROVIDER="${config.EXTRACTION_PROVIDER}"`,
-    });
-  }
+  REQUISITOS_POR_MOTOR[config.EXTRACTION_ENGINE](config, ctx);
 });
 
 export type Env = z.infer<typeof baseEnvSchema>;
@@ -119,13 +148,3 @@ export function validateEnv(config: Record<string, unknown>): Env {
   return result.data as Env;
 }
 
-/** La API key correspondiente al proveedor activo — usarla evita repetir el `switch` en cada punto de llamada. */
-export function apiKeyDelProveedorActivo(env: Env): string {
-  const clave = API_KEY_POR_PROVEEDOR[env.EXTRACTION_PROVIDER];
-  const valor = env[clave];
-  if (!valor) {
-    // No debería pasar: envSchema.superRefine ya lo exige al arranque.
-    throw new Error(`${clave} no está configurada para EXTRACTION_PROVIDER="${env.EXTRACTION_PROVIDER}"`);
-  }
-  return valor;
-}
