@@ -1,0 +1,153 @@
+# Feature: extractor determinista seleccionable por variable de entorno
+
+Objetivo: una segunda implementación de extracción de facturas que NO usa un LLM (QR DIAN + capa de texto del PDF + OCR local), conviviendo con la actual, seleccionable por variable de entorno, y con el camino abierto para una tercera implementación futura.
+Rama: `extractor-determinista` (base `44eaa3f`). Estrategia de entrega: `ask-on-risk`, rebanadas de ~400 líneas autoradas.
+Runners: `pnpm --filter @cufeo/api test` (Jest, unit + e2e), `pnpm --filter @cufeo/domain test`, `pnpm --filter @cufeo/web test` (Vitest), y `uv run pytest` dentro de `apps/extractor`.
+
+## Specs
+
+### S1 — Dos implementaciones conviviendo, elegidas por variable de entorno
+
+Requisito literal del usuario (2026-11-07):
+
+> "quiero crear otra api o microservicio (analisa la manera mas robusta) o no se si dentro de la que ya tenemos, pero lo que basicamente quiero crear el mismo proceso que hace el modelo de IA para procesar la imagen de la factura o pdf, haciendo una validacion a fondo de que lenguaje de programacion seria el mas recomendado para usar para este tipo de procesos.
+> aparte con la creacion de este proceso se deberia dejar la version que tenemos actualmente y manejar cualquiera de las dos mediante una variable de entorno"
+
+Y la ampliación del mismo día:
+
+> "no importa si salo un poco mas caro pero lo que quiero es poder tener estas dos alternativas y si mas adelante sale otra implementacion deberia ser facil poder implementar, por eso quiero que me propongas lo mas robusto para este cambio, hacer lo que se tenga que hacer, si necesitas buscar en internet busca lo que necesites, ademas me mimagino que todo lo que se ah implementado en este proyecto debe ser sobre los mejores estandares de calidad y las mejores practicas de programacion, arquitectura, patrones, etc... vamos exfuerzate"
+
+Aceptación:
+- La implementación actual basada en LLM queda intacta y sigue siendo el valor por defecto.
+- Una variable de entorno nueva elige el motor. El arranque falla rápido si el valor es inválido o si falta la configuración que ese motor requiere (constitution Principio VII).
+- Agregar un tercer motor NO exige tocar `ExtractionProcessor`, el dominio, ni ningún otro motor: solo un archivo nuevo y su registro.
+
+### S2 — Lenguaje y topología, con la justificación registrada
+
+Decisión tomada tras la investigación del 2026-11-07, con evidencia:
+- **Python** para el motor determinista. PaddleOCR PP-OCRv5 tiene modelo para alfabeto latino; en el benchmark de recibos de imagetotable.ai (SROIE, un solo proveedor, tomado como indicativo y no como prueba) PaddleOCR da CER 0.20 contra 0.33 de Tesseract, y la mejor extracción de campos por reglas de los motores tradicionales. `tesseract.js` (la única vía razonable en Node) es justamente el peor de la tabla.
+- **Microservicio interno separado**, no dentro de la API de Nest: otro runtime, y aislamiento de memoria — hay un caso reportado (PaddlePaddle/PaddleOCR#17955) de PP-OCR 3.x consumiendo ~43 GB de RSS con el modelo latino en CPU. Dentro del proceso de la API eso tumbaría también la autenticación.
+- **Rust descartado por ahora**: `oar-ocr` corre PP-OCRv5 sobre ONNX pero está en versiones 0.x con API inestable. Queda anotado como posible motor futuro, que es exactamente lo que S1 debe permitir.
+
+Aceptación: la decisión y su evidencia quedan escritas en el repositorio (no solo en esta conversación), y el servicio no tiene base de datos propia ni estado propio: la API sigue siendo la única dueña del estado y del aislamiento por usuario.
+
+### S3 — El puerto del dominio recibe el documento original, no una imagen rasterizada
+
+Hoy `InvoiceExtractor.extract(image: Buffer)` recibe un PNG: `ExtractionProcessor` rasteriza el PDF (`renderizarPrimeraPagina`) ANTES de llamar al adaptador, así que la capa de texto del PDF se destruye antes de que cualquier motor la vea. Un motor determinista la necesita: es texto exacto, sin OCR.
+
+Aceptación:
+- El puerto pasa a recibir el documento tal como se subió, con su tipo.
+- Los 4 adaptadores LLM siguen comportándose exactamente igual que antes (rasterizan por su cuenta, vía un helper compartido).
+- Ningún test existente del pipeline cambia de expectativa por este refactor.
+
+### S4 — El payload completo del QR deja de descartarse
+
+`cufe-decoder.ts` hoy decodifica el QR y devuelve SOLO el CUFE (`extraerCufeDeTexto`). Según el Anexo Técnico 1.9 de la DIAN, ese QR puede traer también `NumFac, FecFac, HorFac, NitFac, DocAdq, ValFac, ValIva, ValOtroIm, ValTolFac` — campos que hoy el LLM vuelve a adivinar de la imagen teniendo el dato exacto al lado. Hay emisores que imprimen solo la URL de consulta, así que los dos formatos deben soportarse.
+
+Aceptación: el payload crudo del QR se decodifica a pares clave-valor cuando los trae, se persiste para poder auditarlo, y el CUFE se sigue resolviendo igual que hoy para no cambiar el comportamiento existente.
+
+### S5 — Un solo contrato de datos entre Node y Python
+
+El esquema de salida vive en `packages/domain` (`extractedInvoiceDataSchema`, zod). No se duplica a mano en Python.
+
+Aceptación: el contrato se genera desde el zod del dominio (ya se usa `z.toJSONSchema` en el adaptador de Gemini), y existen tests de contrato de los dos lados que fallan si los esquemas se desincronizan.
+
+### S6 — Reglas de parseo tributario colombiano, testeadas
+
+El motor determinista necesita reglas propias: NIT con dígito de verificación (módulo 11), CUFE de 96 caracteres hexadecimales, montos en formato colombiano (`$ 1.234.567`), tarifas de IVA 19/5/0, y cuadre `subtotal + IVA + otros = total` para derivar la confianza por campo.
+
+Aceptación: cada regla tiene test unitario (constitution Principio VIII), y la confianza por campo es un valor CALCULADO, nunca inventado — un campo leído del QR tiene confianza máxima, uno leído por OCR no.
+
+### S7 — Operación: el servicio se cae solo, nunca arrastra a la API
+
+Aceptación:
+- Límite de memoria explícito en `docker-compose.yml` para el contenedor del extractor.
+- Healthcheck que responde listo solo DESPUÉS de cargar los modelos.
+- Usuario no-root y modelos incluidos en la imagen (sin descarga en caliente al arrancar).
+- Solo en la red interna, sin puerto publicado al host.
+- Un fallo del servicio se clasifica como transitorio o permanente reusando `esErrorTransitorio`, de modo que la cola reintente lo que vale reintentar (ver `extraction-queue.service.ts`).
+
+### S8 — Enmienda de la constitución, no omisión
+
+El servicio sube el requisito de RAM de la VPS por encima de los 2 GB que supone el tope de "menos de 25 USD/mes" del Principio VII. El usuario autorizó el aumento explícitamente (2026-11-07: "por parte de la enmienda de la constitución se puede subir sin problema").
+
+Aceptación: el Principio VII se enmienda en forma, con Sync Impact Report y bump de versión, declarando el costo nuevo y por qué. No se deja el texto viejo contradiciendo la realidad del despliegue.
+
+### S9 — Medir antes de afirmar
+
+Nadie sabe todavía qué tan bien le va al motor determinista con facturas reales de este usuario: la base de desarrollo tiene 1 factura y 0 filas en `extracciones_crudas`.
+
+Aceptación: existe un arnés que corre los dos motores sobre un conjunto de documentos y reporta precisión por campo, para decidir con números. No se declara el motor determinista "mejor" o "peor" en ninguna documentación sin esa medición.
+
+## Tasks
+
+| ID | Specs | Ruta | Estado | Evidencia |
+|---|---|---|---|---|
+| T1 | S3, S4 | inline | hecha | Puerto a `DocumentoFactura` + parser del QR DIAN. RED/GREEN y checks en L4. |
+| T2 | S4 | inline | pendiente | Persistir el payload del QR (migración de columna nullable en `extracciones_crudas`). Commit propio: toca el punto 1 de la lista de alto riesgo. |
+| T3 | S1 | inline | pendiente | Registro de motores en vez del `switch`, variable de entorno nueva con validación de arranque. |
+| T4 | — | inline | pendiente | Aislar la cola entre archivos e2e (ver L5). Bloquea la confiabilidad de los tests de T7. |
+| T5 | S5 | inline | pendiente | Contrato: JSON Schema generado del zod del dominio + tests de contrato. |
+| T6 | S2, S7 | delegada | pendiente | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino QR + capa de texto de PDF. |
+| T7 | S6 | delegada | pendiente | Camino OCR: OpenCV + PaddleOCR + reglas de parseo colombianas con sus tests. |
+| T8 | S1, S7 | inline | pendiente | Adaptador `DeterministicInvoiceExtractor` en Node: timeouts, errores transitorios, e2e. |
+| T9 | S9 | inline | pendiente | Arnés de evaluación de los dos motores. |
+| T10 | S8 | inline | pendiente | Enmienda de la constitución. |
+
+Ruta de T4 y T5: delegada por el disparador de paralelismo del Writer trigger — son dos unidades de comportamiento independientes, con superficies de edición disjuntas dentro de `apps/extractor`, cada una de varios archivos. Se lanzan juntas solo cuando T3 fijó el contrato; antes de eso no son independientes.
+
+## Log
+
+### L1 — Petición original del usuario, verbatim (2026-11-07)
+
+> "quiero crear otra api o microservicio (analisa la manera mas robusta) o no se si dentro de la que ya tenemos, pero lo que basicamente quiero crear el mismo proceso que hace el modelo de IA para procesar la imagen de la factura o pdf, haciendo una validacion a fondo de que lenguaje de programacion seria el mas recomendado para usar para este tipo de procesos.
+> aparte con la creacion de este proceso se deberia dejar la version que tenemos actualmente y manejar cualquiera de las dos mediante una variable de entorno"
+
+### L2 — Ampliación del alcance, verbatim (2026-11-07)
+
+> "no importa si salo un poco mas caro pero lo que quiero es poder tener estas dos alternativas y si mas adelante sale otra implementacion deberia ser facil poder implementar, por eso quiero que me propongas lo mas robusto para este cambio, hacer lo que se tenga que hacer, si necesitas buscar en internet busca lo que necesites, ademas me mimagino que todo lo que se ah implementado en este proyecto debe ser sobre los mejores estandares de calidad y las mejores practicas de programacion, arquitectura, patrones, etc... vamos exfuerzate"
+
+Esto cambia el veredicto de la investigación previa (registrada como L11 en `odd/tasks/mejoras-auditoria-integral.md`), que recomendaba quedarse en Node con `tesseract.js` por el tope de costo de la constitución. Con el tope levantado, Python + PaddleOCR vuelve a ser viable y es la opción mejor sustentada.
+
+### L3 — Autorización de la enmienda y confirmación de ODD (2026-11-07)
+
+> "Vale comiensa por favor,
+> por parte de la enmienda de la constitución se puede subir sin problema
+> otra pregunta ya tenemos el plan, todo lo que se implemente se tiene que trabajar bajo ODD de gentle-ai
+> tambien quisiera saber primero para esta implementacion que modelo es el mejor indicado ?"
+
+Decidido: toda la feature va bajo ODD (este documento). Modelo de trabajo recomendado y aceptado: `claude-opus-5-5` para diseño de puerto y registro; `claude-sonnet-5-5` alcanza para las unidades mecánicas contra contrato fijo (T6, T7).
+
+### L4 — T1 cerrada: puerto `DocumentoFactura` + parser del QR DIAN (2026-11-07)
+
+Cubre S3 y la parte de parseo de S4 (la persistencia del payload pasó a T2 por ser una migración).
+
+Qué cambió:
+
+- `packages/domain/src/tax-rules/qr-dian.ts` (nuevo): `parsearPayloadQrDian`. Resuelve el identificador en orden campo `CUFE`/`CUDE`/`CUDS` → query param de la URL → texto suelto, y SOLO acepta el texto suelto si tiene forma de identificador. Antes, un QR de campos clave-valor terminaba guardando el payload entero como CUFE: `new URL('NumFac:323200000129')` parsea bien (protocolo `numfac:`), así que el camino de respaldo devolvía el blob completo. Ese valor nunca habría conciliado contra la DIAN.
+- El ejemplo publicado del anexo trae un CUFE de 64 hexadecimales aunque el propio anexo lo define como SHA-384 (96). Se aceptan las dos longitudes en vez de elegir una: descartar la otra tiraría identificadores reales. Esto lo encontró el test, no la lectura del documento.
+- `packages/domain/src/ports/invoice-extractor.port.ts`: `extract(image: Buffer)` → `extract(documento: DocumentoFactura)`, con `bytes`, `tipo` e `imagen()`.
+- `apps/api/src/modules/extraction/documento-factura.ts` (nuevo): fábrica que cachea la PROMESA del rasterizado, no su resultado — el QR y el adaptador de visión piden la imagen en paralelo y comparten un único render; un render fallido limpia el caché para no envenenar el reintento de la cola.
+- `extraction-adapter-shared.ts`: `prepararJpegParaModelo(documento)`, único camino de los 4 adaptadores de visión. Los 4 adaptadores cambiaron solo su firma y esa llamada.
+- `cufe-decoder.ts`: `decodificarCufeDesdeQr` → `decodificarQrDeFactura`, devuelve el payload completo y el texto crudo; `extraerCufeDeTexto` se borró (su lógica, corregida, vive en el dominio).
+- `extraction.processor.ts`: arma el documento una vez y lo pasa al puerto; ya no rasteriza él mismo.
+
+Evidencia:
+
+- RED observado en los dos tests nuevos antes de implementar (`Cannot find module` en ambos), GREEN después.
+- `@cufeo/domain`: 83/83. `@cufeo/api`: 142/143. Typecheck, lint y build limpios en ambos paquetes.
+- Base de datos de desarrollo intacta: conteo de las 13 tablas idéntico antes y después (facturas=1, usuarios=22, sesiones=52, cuentas_auth=22, verificaciones=4, resto en 0).
+
+Riesgo: item 3 (contratos que otros consumen) — cambia la firma del puerto `InvoiceExtractor`, que los 4 adaptadores y los dobles de test implementan. Es un cambio pedido por S3, no una rotura no solicitada, y el compilador obliga a actualizar cada implementación.
+
+### L5 — Fallo preexistente en la suite, no causado por este cambio (2026-11-07)
+
+`extraction-pipeline.e2e-spec.ts` → "la cola procesa varias facturas en paralelo, no de a una (F1)" falla cuando corre la suite COMPLETA, y pasa cuando corre sola (8/8).
+
+Verificación diferencial contra el commit base `44eaa3f` (trabajo guardado en stash, `@cufeo/domain` reconstruido, misma suite): falla **el mismo test**, 135/136. O sea que ya fallaba antes de esta feature.
+
+Causa: Jest corre los archivos e2e en procesos paralelos (se ven tres PID distintos en el log), cada uno levanta su propia app Nest con su propio worker de pg-boss sobre la MISMA cola `extraccion-factura-v2` de la misma base. El trabajo que encola el test del pipeline lo puede tomar el worker de otro archivo, cuyo `INVOICE_EXTRACTOR` es el adaptador real. De ahí el error observado: `Input buffer contains unsupported image format` en `extraerYValidar`, que el extractor falso del test nunca podría producir.
+
+Esto no es cosmético: T8 agrega tests e2e del motor determinista sobre la misma cola, así que el robo de trabajos entre archivos va a volver a morder. Se agenda como T4, antes de esos tests. Mientras no esté arreglado, este test cuenta como fallo ambiental conocido de la suite completa.
+
+Nota sobre el registro previo: `odd/tasks/mejoras-auditoria-integral.md` L10 anotó "136/136" para T12. Con la suite completa el número real era 135/136; la medición de entonces no expuso este fallo.
