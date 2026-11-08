@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
-import type { ExtractedInvoiceData, InvoiceExtractor } from '@cufeo/domain';
+import type { DocumentoFactura, ExtractedInvoiceData, InvoiceExtractor } from '@cufeo/domain';
 import type { Env, ExtractionProvider } from '../../config/env.schema';
 import {
   EXTRACTION_SYSTEM_PROMPT_CON_SCHEMA,
   EXTRACTION_USER_MESSAGE,
   parsearJsonDeRespuesta,
 } from './extraction-prompt';
-import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION, TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
+import { prepararJpegParaModelo, MAX_TOKENS_EXTRACCION, TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
 
 /**
  * Adaptador genérico de `InvoiceExtractor` para proveedores que exponen una
@@ -79,8 +79,8 @@ export class OpenAICompatibleInvoiceExtractorAdapter implements InvoiceExtractor
     this.modelo = configService.get('EXTRACTION_MODEL', { infer: true });
   }
 
-  async extract(image: Buffer): Promise<ExtractedInvoiceData> {
-    const jpeg = await decodificarImagenAJpeg(image);
+  async extract(documento: DocumentoFactura): Promise<ExtractedInvoiceData> {
+    const jpeg = await prepararJpegParaModelo(documento);
 
     const completion = await this.client.chat.completions.create({
       model: this.modelo,

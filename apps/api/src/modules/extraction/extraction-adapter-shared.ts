@@ -1,3 +1,4 @@
+import type { DocumentoFactura } from '@cufeo/domain';
 import { decodificarImagen } from './image-decoder';
 
 /**
@@ -40,6 +41,20 @@ export const TIMEOUT_PROVEEDOR_MS = 120_000;
  * llega acostada al modelo. `.resize()` acota el lado mayor (ver constante
  * arriba) — `withoutEnlargement` deja intacta una imagen que ya es más chica.
  */
+/**
+ * Único camino de los 4 adaptadores de visión desde el documento recibido
+ * hasta el JPEG que viaja al proveedor. Que el origen haya sido un PDF o una
+ * foto es irrelevante para ellos: `DocumentoFactura.imagen()` ya resuelve eso
+ * (y rasteriza a lo sumo una vez, ver documento-factura.ts). Antes de existir
+ * el puerto con el documento completo, el rasterizado del PDF lo hacía
+ * `ExtractionProcessor` antes de llamar al adaptador — que es exactamente lo
+ * que impedía que una implementación sin modelo de visión leyera la capa de
+ * texto del PDF.
+ */
+export async function prepararJpegParaModelo(documento: DocumentoFactura): Promise<Buffer> {
+  return decodificarImagenAJpeg(await documento.imagen());
+}
+
 export async function decodificarImagenAJpeg(imagen: Buffer): Promise<Buffer> {
   return (await decodificarImagen(imagen))
     .rotate()

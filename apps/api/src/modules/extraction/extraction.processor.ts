@@ -8,6 +8,7 @@ import {
   validarExtraccion,
   verificarCuadreMonetario,
   type CufeOrigen,
+  type DocumentoFactura,
   type ExtractedInvoiceData,
   type Factura,
   type InvoiceExtractor,
@@ -18,11 +19,11 @@ import { UsuarioService } from '../auth/usuario.service';
 import { DuplicateMatchingService } from '../invoices/duplicate-matching.service';
 import { FacturaRepository } from '../invoices/factura.repository';
 import { FileStorageService } from '../invoices/file-storage.service';
-import { decodificarCufeDesdeQr } from './cufe-decoder';
+import { decodificarQrDeFactura } from './cufe-decoder';
+import { crearDocumentoFactura } from './documento-factura';
 import { esErrorTransitorio } from './errores-transitorios';
 import { VERSION_PROMPT_EXTRACCION } from './extraction-prompt';
 import { INVOICE_EXTRACTOR } from './invoice-extractor.token';
-import { esPdf, renderizarPrimeraPagina } from './pdf-decoder';
 
 /**
  * Orquestador de extracción (T031): toma una Factura en `recibida` (o
@@ -122,15 +123,16 @@ export class ExtractionProcessor {
       }
 
       const original = await this.fileStorage.leer(factura.rutaImagenOriginal);
-      // Un PDF no lo decodifica sharp ni jsQR directamente — se renderiza su
-      // primera página a PNG primero (specs/005-captura-pdf-facturas), y ese
-      // PNG sigue exactamente el mismo camino que ya existía para una foto.
-      // Ningún adaptador de InvoiceExtractor ni cufe-decoder.ts cambian.
-      const imagen = esPdf(original) ? await renderizarPrimeraPagina(original) : original;
+      // El documento viaja completo (bytes originales + tipo) hasta el puerto:
+      // un PDF conserva así su capa de texto, que es el dato exacto que el
+      // emisor reportó. Quien necesite la imagen la pide con `.imagen()`, y
+      // el PDF se rasteriza a lo sumo una vez por documento aunque el QR y el
+      // extractor la pidan en paralelo (ver documento-factura.ts).
+      const documento = crearDocumentoFactura(original);
 
-      const [datos, cufePorQr, identificacionesPropias] = await Promise.all([
-        this.extraerYValidar(imagen),
-        decodificarCufeDesdeQr(imagen),
+      const [datos, qr, identificacionesPropias] = await Promise.all([
+        this.extraerYValidar(documento),
+        decodificarQrDeFactura(documento),
         // Reemplaza MIS_IDENTIFICACIONES: propia de cada cuenta (FR-007).
         // Fuera de cualquier transacción — User no tiene RLS (data-model.md
         // § Aislamiento a dos capas, solo Factura y dependientes lo tienen).
@@ -146,7 +148,7 @@ export class ExtractionProcessor {
           return;
         }
 
-        const { cufe, cufeOrigen } = this.resolverCufe(cufePorQr?.cufe ?? null, datos.cufeImpreso);
+        const { cufe, cufeOrigen } = this.resolverCufe(qr?.payload.cufe ?? null, datos.cufeImpreso);
 
         // Clasificación tributaria (US3, constitution Principio IV): reglas
         // determinísticas del dominio, nunca una opinión del LLM.
@@ -257,8 +259,8 @@ export class ExtractionProcessor {
     );
   }
 
-  private async extraerYValidar(imagen: Buffer): Promise<ExtractedInvoiceData> {
-    const crudo = await this.extractor.extract(imagen);
+  private async extraerYValidar(documento: DocumentoFactura): Promise<ExtractedInvoiceData> {
+    const crudo = await this.extractor.extract(documento);
     // Segunda capa de validación (constitution Principio III): el dominio no
     // asume que un adaptador concreto respetó el contrato del puerto, más
     // allá de la validación de forma que ya haya hecho la API del proveedor.

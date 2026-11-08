@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
-import type { ExtractedInvoiceData, InvoiceExtractor } from '@cufeo/domain';
+import type { DocumentoFactura, ExtractedInvoiceData, InvoiceExtractor } from '@cufeo/domain';
 import type { Env } from '../../config/env.schema';
 import {
   EXTRACTION_SYSTEM_PROMPT_CON_SCHEMA,
   EXTRACTION_USER_MESSAGE,
   parsearJsonDeRespuesta,
 } from './extraction-prompt';
-import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION, TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
+import { prepararJpegParaModelo, MAX_TOKENS_EXTRACCION, TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
 
 /**
  * Adaptador de `InvoiceExtractor` sobre Claude API — research.md § 3 y § 10.
@@ -43,12 +43,12 @@ export class ClaudeInvoiceExtractorAdapter implements InvoiceExtractor {
     this.modelo = configService.get('EXTRACTION_MODEL', { infer: true });
   }
 
-  async extract(image: Buffer): Promise<ExtractedInvoiceData> {
-    // Normaliza cualquier formato de entrada soportado (jpg/png/webp/heic) a
-    // JPEG, el formato que se envía a la API. El archivo original en disco
+  async extract(documento: DocumentoFactura): Promise<ExtractedInvoiceData> {
+    // Normaliza cualquier formato de entrada soportado (jpg/png/webp/heic/pdf)
+    // a JPEG, el formato que se envía a la API. El archivo original en disco
     // nunca se toca (constitution Principio I) — esto es solo el buffer en
     // memoria que viaja hacia Claude.
-    const jpeg = await decodificarImagenAJpeg(image);
+    const jpeg = await prepararJpegParaModelo(documento);
 
     const mensaje = await this.client.messages.create({
       model: this.modelo,

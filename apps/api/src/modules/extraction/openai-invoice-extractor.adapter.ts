@@ -4,12 +4,13 @@ import OpenAI from 'openai';
 import { zodResponseFormat } from 'openai/helpers/zod';
 import {
   extractedInvoiceDataSchema,
+  type DocumentoFactura,
   type ExtractedInvoiceData,
   type InvoiceExtractor,
 } from '@cufeo/domain';
 import type { Env } from '../../config/env.schema';
 import { EXTRACTION_SCHEMA_NAME, EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_MESSAGE } from './extraction-prompt';
-import { decodificarImagenAJpeg, MAX_TOKENS_EXTRACCION, TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
+import { prepararJpegParaModelo, MAX_TOKENS_EXTRACCION, TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
 
 /**
  * Adaptador de `InvoiceExtractor` sobre OpenAI — research.md § 10.
@@ -34,8 +35,8 @@ export class OpenAIInvoiceExtractorAdapter implements InvoiceExtractor {
     this.modelo = configService.get('EXTRACTION_MODEL', { infer: true });
   }
 
-  async extract(image: Buffer): Promise<ExtractedInvoiceData> {
-    const jpeg = await decodificarImagenAJpeg(image);
+  async extract(documento: DocumentoFactura): Promise<ExtractedInvoiceData> {
+    const jpeg = await prepararJpegParaModelo(documento);
 
     const completion = await this.client.chat.completions.parse({
       model: this.modelo,

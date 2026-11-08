@@ -112,6 +112,33 @@ export function validarExtraccion(datos: unknown): ExtractedInvoiceData {
   return extractedInvoiceDataSchema.parse(datos);
 }
 
+/** Detectado por los bytes mágicos del archivo, nunca por su extensión ni por el `Content-Type` del navegador. */
+export type TipoDocumentoFactura = 'pdf' | 'imagen';
+
+/**
+ * El documento tal como lo subió el usuario, más la vista rasterizada que
+ * varios consumidores necesitan.
+ *
+ * Existe porque el puerto antes recibía un `Buffer` ya rasterizado a PNG, y
+ * eso destruía la capa de texto de un PDF antes de que ningún extractor
+ * pudiera verla: para una factura electrónica en PDF ese texto es el dato
+ * exacto que el emisor reportó, no una lectura. Una implementación que no usa
+ * un modelo de visión lo necesita; las que sí lo usan necesitan la imagen.
+ * El tipo declara las dos cosas y deja que cada implementación tome la que le
+ * sirve.
+ */
+export interface DocumentoFactura {
+  /** Bytes del archivo original, sin rasterizar ni recomprimir. */
+  readonly bytes: Buffer;
+  readonly tipo: TipoDocumentoFactura;
+  /**
+   * Primera página como imagen. Rasteriza a lo sumo una vez por documento,
+   * por más veces que se llame — para un PDF rasterizar es caro, y tanto la
+   * decodificación del QR como los adaptadores de visión piden lo mismo.
+   */
+  imagen(): Promise<Buffer>;
+}
+
 export interface InvoiceExtractor {
-  extract(image: Buffer): Promise<ExtractedInvoiceData>;
+  extract(documento: DocumentoFactura): Promise<ExtractedInvoiceData>;
 }
