@@ -15,6 +15,10 @@ module.exports = {
   globalSetup: '<rootDir>/test/global-setup.ts',
   // Points tests at `<db>_test` and fixes env before ConfigModule reads `.env`.
   setupFiles: ['<rootDir>/test/jest.setup.ts'],
+  // Runs after the framework is installed (so `expect.getState().testPath`
+  // exists) but before the test file is loaded (so it still beats the env
+  // validation that `ConfigModule.forRoot()` does at import time).
+  setupFilesAfterEnv: ['<rootDir>/test/worker-por-archivo.ts'],
   // better-auth (y better-call, del que depende) se publican solo como ESM
   // (.mjs, sin build CJS) — Jest en modo CommonJS no puede requerirlos tal
   // cual ("Cannot use import statement outside a module"). transform agrega

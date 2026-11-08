@@ -18,3 +18,4 @@ process.env.BETTER_AUTH_URL = 'http://localhost:3000';
 
 // In-memory email transport (see NotificacionesModule): no real Resend calls from tests.
 process.env.EMAIL_TRANSPORTE = 'memoria';
+

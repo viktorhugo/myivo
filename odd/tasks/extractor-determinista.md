@@ -86,7 +86,7 @@ Aceptación: existe un arnés que corre los dos motores sobre un conjunto de doc
 | T1 | S3, S4 | inline | hecha | Puerto a `DocumentoFactura` + parser del QR DIAN. RED/GREEN y checks en L4. |
 | T2 | S4 | inline | hecha | Persistir el payload del QR. Migración aplicada a test y a desarrollo (ver L6). |
 | T3 | S1 | inline | hecha | Registro de motores + `EXTRACTION_ENGINE` con validación por motor. Ver L8. |
-| T4 | — | inline | en curso | Aislar la cola entre archivos e2e (ver L5/L8). Ya bloquea la verificación, no solo los tests futuros. |
+| T4 | — | inline | hecha | `EXTRACTION_WORKER_ENABLED` + worker por archivo en los tests. Suite estable: 165/165 en tres corridas. Ver L9. |
 | T5 | S5 | inline | pendiente | Contrato: JSON Schema generado del zod del dominio + tests de contrato. |
 | T6 | S2, S7 | delegada | pendiente | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino QR + capa de texto de PDF. |
 | T7 | S6 | delegada | pendiente | Camino OCR: OpenCV + PaddleOCR + reglas de parseo colombianas con sus tests. |
@@ -232,3 +232,27 @@ Evidencia:
 Riesgo: item 3 (contratos que otros consumen) — `EXTRACTION_ENGINE` es una variable de configuración nueva, pero tiene default y nada que funcionara antes deja de funcionar. Lo que sí cambió para un consumidor es el texto del error de arranque, que no estaba fijado por ningún test. Se declara acá en vez de pasarlo por alto.
 
 La carrera de la cola pasó de 1 a 2 tests fallando al sumar dos suites. Ya no es un fallo ambiental anotado para después: está degradando la verificación de cada tarea. T4 pasa a ser lo siguiente.
+
+### L9 — T4 cerrada: la carrera de la cola, resuelta en su causa (2026-11-08)
+
+Cierra el hallazgo de L5. No era un problema de tests: era que **nada distinguía un proceso que encola de uno que procesa**. Ocho apps e2e en paralelo levantaban cada una su worker de pg-boss sobre la misma cola de la misma base, y el trabajo que encolaba un archivo lo tomaba el worker de otro, con SU propio extractor. La prueba directa es la firma del error: `Input buffer contains unsupported image format` dentro de un test cuyo extractor falso no toca sharp — solo puede venir de que lo procesó otro proceso.
+
+Arreglo, que además es una capacidad real de despliegue y no andamiaje de test: `EXTRACTION_WORKER_ENABLED` (default `true`). Encolar funciona siempre —`send` no depende del worker—; la variable decide si este proceso además corre `boss.work()` y el barrido de recuperación al arranque. Permite servir la API desde un proceso y extraer desde otro sin que compitan por los mismos trabajos.
+
+Detalle que vale registrar: el esquema usa un enum explícito `['true','false']` y no `z.coerce.boolean()`. Ese habría convertido la cadena `"false"` en `true` —toda cadena no vacía es verdadera en JavaScript— dejando el worker encendido en silencio justo cuando se quiso apagarlo. Hay test para eso.
+
+En los tests, cuál archivo procesa la cola se decide en `test/worker-por-archivo.ts`, enganchado como `setupFilesAfterEnv`. Dos intentos anteriores fallaron y conviene dejar escrito por qué, porque no es obvio:
+
+1. Ponerlo en un `beforeAll` llega **tarde**: `ConfigModule.forRoot()` valida el entorno cuando se IMPORTA `app.module.ts`, no cuando se compila el módulo de prueba.
+2. Ponerlo en `jest.setup.ts` (`setupFiles`) llega **temprano**: ahí todavía no se sabe qué archivo va a correr — se verificó con una sonda que `expect` es `undefined` en esa fase.
+
+`setupFilesAfterEnv` es el único punto que cumple las dos condiciones: el framework ya está instalado (existe `expect.getState().testPath`) y el archivo de test todavía no se cargó.
+
+Evidencia:
+
+- RED observado en los tres tests del interruptor antes de implementarlo, GREEN después.
+- Suite completa de la API: **165/165, 22 de 22 suites, en tres corridas consecutivas sin pausa**. Antes del arreglo fallaban entre 1 y 5 tests según cuántas suites corrieran en paralelo.
+- Se descartó saturación de conexiones como causa alternativa: `max_connections` es 100 y el pico observado fue 6.
+- Typecheck, lint y build limpios. Base de desarrollo intacta (17 migraciones, 12 conteos sin cambio).
+
+Riesgo: item 5 (entorno y despliegue). `EXTRACTION_WORKER_ENABLED` tiene default `true`, así que un despliegue existente de un solo proceso sigue comportándose igual sin configurar nada. Lo que un despliegue multiproceso SÍ debe saber es que apagarlo en todos los procesos deja las facturas encoladas sin procesar para siempre; queda dicho en el comentario del esquema y en el log de arranque, que dice explícitamente que este proceso encola pero no procesa.

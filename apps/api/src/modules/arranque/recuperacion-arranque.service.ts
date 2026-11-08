@@ -1,6 +1,8 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectTransaction, TransactionHost } from '@nestjs-cls/transactional';
 import type { PrismaClient } from '@prisma/client';
+import type { Env } from '../../config/env.schema';
 import { aislarPorUsuario, type PrismaTransactionalAdapter } from '../auth/aislar-por-usuario';
 import { ExtractionQueueService } from '../extraction/extraction-queue.service';
 
@@ -27,14 +29,26 @@ import { ExtractionQueueService } from '../extraction/extraction-queue.service';
 @Injectable()
 export class RecuperacionArranqueService implements OnApplicationBootstrap {
   private readonly logger = new Logger(RecuperacionArranqueService.name);
+  private readonly procesaLaCola: boolean;
 
   constructor(
     @InjectTransaction() private readonly prisma: PrismaClient,
     private readonly extractionQueue: ExtractionQueueService,
     private readonly txHost: TransactionHost<PrismaTransactionalAdapter>,
-  ) {}
+    configService: ConfigService<Env, true>,
+  ) {
+    this.procesaLaCola = configService.get('EXTRACTION_WORKER_ENABLED', { infer: true });
+  }
 
   async onApplicationBootstrap(): Promise<void> {
+    // El barrido es parte del rol de worker: reencola trabajo perdido para
+    // que alguien lo procese. Un proceso que solo sirve la API no debe
+    // hacerlo — reencolaría las facturas atascadas de TODAS las cuentas, y
+    // las tomaría el worker de otro proceso con otra configuración.
+    if (!this.procesaLaCola) {
+      return;
+    }
+
     const usuarios = await this.prisma.user.findMany({ select: { id: true } });
 
     for (const { id: usuarioId } of usuarios) {

@@ -42,6 +42,37 @@ describe('EXTRACTION_ENGINE', () => {
   });
 });
 
+describe('EXTRACTION_WORKER_ENABLED', () => {
+  it('viene activo por defecto: un despliegue de un solo proceso procesa su propia cola', () => {
+    const env = validateEnv({ ...ENTORNO_BASE, ANTHROPIC_API_KEY: 'clave' });
+    expect(env.EXTRACTION_WORKER_ENABLED).toBe(true);
+  });
+
+  /**
+   * `z.coerce.boolean()` convertiría la cadena "false" en `true` (toda cadena
+   * no vacía es verdadera en JavaScript), o sea que apagar el worker por
+   * entorno lo habría dejado encendido en silencio. De ahí el enum explícito.
+   */
+  it('entiende "false" como apagado, no como una cadena no vacía', () => {
+    const env = validateEnv({
+      ...ENTORNO_BASE,
+      ANTHROPIC_API_KEY: 'clave',
+      EXTRACTION_WORKER_ENABLED: 'false',
+    });
+    expect(env.EXTRACTION_WORKER_ENABLED).toBe(false);
+  });
+
+  it('rechaza un valor que no sea true o false en vez de adivinar', () => {
+    expect(() =>
+      validateEnv({
+        ...ENTORNO_BASE,
+        ANTHROPIC_API_KEY: 'clave',
+        EXTRACTION_WORKER_ENABLED: 'quizas',
+      }),
+    ).toThrow(/EXTRACTION_WORKER_ENABLED/);
+  });
+});
+
 describe('requisitos de entorno del motor llm', () => {
   it('exige la API key del proveedor activo', () => {
     expect(() => validateEnv({ ...ENTORNO_BASE, EXTRACTION_PROVIDER: 'gemini' })).toThrow(

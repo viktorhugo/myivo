@@ -91,6 +91,19 @@ const baseEnvSchema = z.object({
   // de extracción (research.md § 4). Conservador por defecto: personal, un
   // solo proceso Node, no hace falta agresivo.
   EXTRACTION_MAX_CONCURRENCY: z.coerce.number().int().positive().default(3),
+  // Si este proceso procesa la cola de extracción, además de encolar en ella.
+  // Encolar funciona siempre (es lo que hace el controller al recibir una
+  // factura); esto decide si además corre el worker y el barrido de
+  // recuperación al arranque. Apagarlo permite servir la API desde un proceso
+  // y extraer desde otro, sin que los dos compitan por los mismos trabajos.
+  //
+  // Enum explícito y no `z.coerce.boolean()`: ese convertiría la cadena
+  // "false" en `true` (toda cadena no vacía es verdadera en JavaScript) y
+  // dejaría el worker encendido en silencio justo cuando se quiso apagarlo.
+  EXTRACTION_WORKER_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((valor) => valor === 'true'),
 
   // Cada API key es opcional a nivel de forma: solo se exige la del
   // proveedor activo (ver superRefine abajo) — así no hace falta configurar

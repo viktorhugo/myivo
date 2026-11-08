@@ -71,6 +71,7 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
   private readonly logger = new Logger(ExtractionQueueService.name);
   private readonly boss: PgBoss;
   private readonly concurrencia: number;
+  private readonly procesaLaCola: boolean;
 
   constructor(
     private readonly extractionProcessor: ExtractionProcessor,
@@ -80,6 +81,7 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
   ) {
     this.boss = new PgBoss({ connectionString: configService.get('DATABASE_URL', { infer: true }) });
     this.concurrencia = configService.get('EXTRACTION_MAX_CONCURRENCY', { infer: true });
+    this.procesaLaCola = configService.get('EXTRACTION_WORKER_ENABLED', { infer: true });
   }
 
   async onModuleInit(): Promise<void> {
@@ -99,6 +101,19 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
       deadLetter: COLA_EXTRACCION_FALLIDA,
     });
     await this.verificarPoliticaDeCola();
+
+    // Encolar (`send`) funciona siempre; tomar trabajos (`work`) solo si este
+    // proceso tiene el rol de worker. Dos procesos con worker sobre la misma
+    // cola se roban trabajos entre sí, y cada uno los procesa con SU propia
+    // configuración de extracción — exactamente el problema que tenían los
+    // tests e2e, donde ocho apps en paralelo compartían esta cola y el
+    // trabajo de un archivo lo tomaba el worker de otro.
+    if (!this.procesaLaCola) {
+      this.logger.log(
+        'EXTRACTION_WORKER_ENABLED=false: este proceso encola extracciones pero no las procesa',
+      );
+      return;
+    }
 
     // `localConcurrency` es la única barrera de concurrencia (auditoría F1):
     // sin esto pg-boss trae de a 1 trabajo por vez (su default), y toda la
