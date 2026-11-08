@@ -9,27 +9,25 @@ import { TIMEOUT_PROVEEDOR_MS } from './extraction-adapter-shared';
 import { ExtractionProcessor } from './extraction.processor';
 
 /**
- * Nombre versionado (auditoría F4): la cola necesita `policy: 'exclusive'`
- * para que `singletonKey` deduplique de verdad, y la política es inmutable —
- * `createQueue` hace `ON CONFLICT DO NOTHING` y `updateQueue` ni siquiera
- * acepta `policy` (verificado en pg-boss 12.38.1: plans.js `create_queue`,
- * types.d.ts `UpdateQueueOptions`). Una cola ya creada con la política vieja
- * se quedaría en `standard` para siempre y la deduplicación fallaría en
- * silencio. Un nombre nuevo evita eso sin borrar nada: los trabajos que
- * hayan quedado en la cola vieja los reencola solo el barrido de arranque
- * (recuperacion-arranque.service.ts), que los busca por estado en la tabla
- * `facturas`, no en la cola.
+ * Los nombres de las dos colas se derivan de `EXTRACTION_QUEUE_NAME`, no son
+ * constantes: dos procesos que comparten base pero corren código distinto
+ * necesitan colas separadas, o cada uno procesaría los trabajos del otro con
+ * su propia versión del pipeline. El default conserva el nombre vigente.
+ *
+ * Por qué el default termina en `-v2` (auditoría F4): la cola necesita
+ * `policy: 'exclusive'` para que `singletonKey` deduplique de verdad, y la
+ * política es inmutable — `createQueue` hace `ON CONFLICT DO NOTHING` y
+ * `updateQueue` ni siquiera acepta `policy` (verificado en pg-boss 12.38.1:
+ * plans.js `create_queue`, types.d.ts `UpdateQueueOptions`). Una cola ya
+ * creada con la política vieja se quedaría en `standard` para siempre y la
+ * deduplicación fallaría en silencio. Un nombre nuevo evitó eso sin borrar
+ * nada: los trabajos que hayan quedado en la cola vieja los reencola solo el
+ * barrido de arranque (recuperacion-arranque.service.ts), que los busca por
+ * estado en la tabla `facturas`, no en la cola.
  */
-export const COLA_EXTRACCION = 'extraccion-factura-v2';
-
-/**
- * Cola de fallidos (auditoría F3). pg-boss copia acá el trabajo recién
- * cuando se agotaron sus reintentos (plans.js `failJobsBody`: pasa a `failed`
- * y de ahí al dead letter solo si `retry_count >= retry_limit`). Es el único
- * punto donde se sabe que ya no habrá otro intento, así que es donde la
- * factura se marca `fallida`.
- */
-export const COLA_EXTRACCION_FALLIDA = 'extraccion-factura-v2-fallida';
+function nombresDeCola(base: string): { principal: string; fallida: string } {
+  return { principal: base, fallida: `${base}-fallida` };
+}
 
 export interface TrabajoExtraccion {
   facturaId: string;
@@ -57,7 +55,7 @@ const EXPIRACION_TRABAJO_SEGUNDOS = (TIMEOUT_PROVEEDOR_MS / 1000) * 3 + 120;
  * resuelve el processor dejando la factura en `fallida` sin lanzar — el
  * "éxito" del trabajo para pg-boss nunca significa que la extracción haya
  * salido bien, eso lo dice el estado de la Factura. Cuando los reintentos se
- * agotan, el trabajo cae en `COLA_EXTRACCION_FALLIDA` y ahí se marca
+ * agotan, el trabajo cae en la cola de fallidos y ahí se marca
  * `fallida`.
  *
  * pg-boss usa el rol real de conexión (`DATABASE_URL`), no `cufeo_app` (ver
@@ -72,6 +70,9 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
   private readonly boss: PgBoss;
   private readonly concurrencia: number;
   private readonly procesaLaCola: boolean;
+  /** Cola de la que este proceso encola y, si tiene el rol, toma trabajos. */
+  readonly nombreDeCola: string;
+  private readonly nombreDeColaFallida: string;
 
   constructor(
     private readonly extractionProcessor: ExtractionProcessor,
@@ -82,6 +83,9 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
     this.boss = new PgBoss({ connectionString: configService.get('DATABASE_URL', { infer: true }) });
     this.concurrencia = configService.get('EXTRACTION_MAX_CONCURRENCY', { infer: true });
     this.procesaLaCola = configService.get('EXTRACTION_WORKER_ENABLED', { infer: true });
+    const colas = nombresDeCola(configService.get('EXTRACTION_QUEUE_NAME', { infer: true }));
+    this.nombreDeCola = colas.principal;
+    this.nombreDeColaFallida = colas.fallida;
   }
 
   async onModuleInit(): Promise<void> {
@@ -91,14 +95,14 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
     await this.boss.start();
     // Idempotente (pg-boss hace `ON CONFLICT DO NOTHING` internamente) — hace
     // falta llamarlo explícitamente, `work()`/`send()` no crean la cola solos.
-    await this.boss.createQueue(COLA_EXTRACCION_FALLIDA);
-    await this.boss.createQueue(COLA_EXTRACCION, {
+    await this.boss.createQueue(this.nombreDeColaFallida);
+    await this.boss.createQueue(this.nombreDeCola, {
       // Con `exclusive`, un `singletonKey` repetido no entra mientras el
       // anterior siga vivo (índice único sobre (name, singleton_key) para
       // estados <= active, o sea created/retry/active) — es lo que impide
       // que el barrido de arranque duplique un trabajo que sigue corriendo.
       policy: 'exclusive',
-      deadLetter: COLA_EXTRACCION_FALLIDA,
+      deadLetter: this.nombreDeColaFallida,
     });
     await this.verificarPoliticaDeCola();
 
@@ -121,7 +125,7 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
     // dijera otra cosa. Acotar acá (y no después de tomar el trabajo) es lo
     // correcto: un trabajo no fetcheado no consume su `expireInSeconds`.
     await this.boss.work<TrabajoExtraccion>(
-      COLA_EXTRACCION,
+      this.nombreDeCola,
       { localConcurrency: this.concurrencia },
       async (trabajos) => {
         for (const trabajo of trabajos) {
@@ -130,7 +134,7 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
       },
     );
 
-    await this.boss.work<TrabajoExtraccion>(COLA_EXTRACCION_FALLIDA, async (trabajos) => {
+    await this.boss.work<TrabajoExtraccion>(this.nombreDeColaFallida, async (trabajos) => {
       for (const { data } of trabajos) {
         this.logger.error(
           `Extracción agotó sus reintentos para factura ${data.facturaId} — se marca fallida`,
@@ -143,16 +147,16 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
   }
 
   /**
-   * La política de una cola ya creada es inmutable (ver COLA_EXTRACCION). Si
+   * La política de una cola ya creada es inmutable (ver nombresDeCola). Si
    * por lo que sea esta cola existiera con otra política, la deduplicación
    * por `singletonKey` no haría nada — mejor decirlo fuerte en el log que
    * dejar que falle en silencio y pagar extracciones duplicadas.
    */
   private async verificarPoliticaDeCola(): Promise<void> {
-    const cola = await this.boss.getQueue(COLA_EXTRACCION);
+    const cola = await this.boss.getQueue(this.nombreDeCola);
     if (cola && cola.policy !== 'exclusive') {
       this.logger.error(
-        `La cola ${COLA_EXTRACCION} existe con policy="${cola.policy}" en vez de "exclusive": ` +
+        `La cola ${this.nombreDeCola} existe con policy="${cola.policy}" en vez de "exclusive": ` +
           'la deduplicación por singletonKey NO está activa y una factura puede extraerse dos veces. ' +
           'Para corregirlo hay que borrar la cola (deleteQueue) con el sistema detenido, o usar un nombre nuevo.',
       );
@@ -180,7 +184,7 @@ export class ExtractionQueueService implements OnModuleInit, OnApplicationShutdo
    * llamada que estaba esperando.
    */
   async encolar(facturaId: string, usuarioId: string): Promise<void> {
-    await this.boss.send(COLA_EXTRACCION, { facturaId, usuarioId } satisfies TrabajoExtraccion, {
+    await this.boss.send(this.nombreDeCola, { facturaId, usuarioId } satisfies TrabajoExtraccion, {
       retryLimit: 2,
       retryBackoff: true,
       expireInSeconds: EXPIRACION_TRABAJO_SEGUNDOS,

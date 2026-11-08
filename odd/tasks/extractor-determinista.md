@@ -256,3 +256,27 @@ Evidencia:
 - Typecheck, lint y build limpios. Base de desarrollo intacta (17 migraciones, 12 conteos sin cambio).
 
 Riesgo: item 5 (entorno y despliegue). `EXTRACTION_WORKER_ENABLED` tiene default `true`, así que un despliegue existente de un solo proceso sigue comportándose igual sin configurar nada. Lo que un despliegue multiproceso SÍ debe saber es que apagarlo en todos los procesos deja las facturas encoladas sin procesar para siempre; queda dicho en el comentario del esquema y en el log de arranque, que dice explícitamente que este proceso encola pero no procesa.
+
+### L10 — Review nativo de T3+T4: aprobado, y tres de sus cuatro avisos corregidos (2026-11-08)
+
+Consentimiento `granted`. Lineage `review-c3da7af244eb03b0`, lentes `review-resilience` y `review-reliability`, acknowledgement exacto ejecutado (`authority: burned`). `state: approved`, cuatro avisos no bloqueantes.
+
+**`R3-worker-gate-untested`** (WARNING) — el aviso más valioso: ningún test mostraba qué pasa con `EXTRACTION_WORKER_ENABLED=false`. Los tests nuevos solo verificaban que el esquema parsea el valor. Si la guarda se invertía o se borraba, toda la suite seguía pasando y en producción un proceso que solo debía servir la API volvía a competir por trabajos en silencio.
+
+Arreglo: `test/worker-apagado.e2e-spec.ts`, que corre con el worker apagado (no está en la lista de `worker-por-archivo.ts`) y verifica las tres cosas observables: encolar sigue funcionando, nadie procesa el trabajo (la factura se queda en `recibida`), y el barrido de arranque no encola nada.
+
+Se comprobó que el test sirve, no solo que pasa: con la guarda reemplazada por `if (false)`, 2 de sus 3 casos fallan. Después se restauró el código y el `git diff` se verificó limpio.
+
+**`R3-queue-isolation-one-directional`** (WARNING) — también correcto, y mi comentario sobreafirmaba. Apagar el worker en los otros archivos quitaba la dirección obvia del problema pero no la otra: el worker del archivo que sí procesa podía tomar trabajos encolados por otros archivos, porque todos compartían la misma cola.
+
+Arreglo: `EXTRACTION_QUEUE_NAME` (default `extraccion-factura-v2`, el nombre vigente), y los dos nombres de cola se derivan de él en vez de ser constantes. En los tests, `worker-por-archivo.ts` le da a cada archivo su propia cola, derivada del nombre del archivo para que sea estable entre corridas. En producción resuelve un caso real: dos despliegues que comparten base pero corren código distinto (blue/green, o dos versiones en paralelo) necesitan colas separadas, o cada uno procesaría los trabajos del otro con su propia versión del pipeline.
+
+Resto que NO quedó cerrado, dicho explícitamente en el comentario del archivo en vez de disimulado: el barrido de arranque del archivo que procesa recorre TODAS las cuentas —en producción debe hacerlo—, así que puede reencolar en su propia cola facturas atascadas de otros archivos y extraerlas con su extractor falso. La suite corre estable, pero queda escrito como el primer camino a revisar si algún archivo empieza a fallar de forma intermitente con facturas ya extraídas.
+
+**`R4-recovery-skip-silent`** (SUGGESTION) — el servicio de la cola avisaba que no procesa, pero nada decía que además se salteó el barrido de recuperación. Si TODOS los procesos tienen el worker apagado, las facturas atascadas de una corrida anterior no las recupera nadie y ese modo de falla no se veía en los logs. Agregada una línea de log que lo dice.
+
+**`R3-startup-error-message-changed`** (WARNING) — ya estaba declarado en L8. El aviso confirma el análisis: solo afecta a una configuración que la línea base ya rechazaba, así que ninguna entrada válida cambia de comportamiento; lo único real es que herramientas de operación que hicieran match contra el texto viejo dejan de machear. No se revierte: con dos ejes de configuración, nombrar solo uno deja al operador sin saber por qué se le pide esa clave.
+
+Evidencia: suite completa de la API **168/168, 23 de 23 suites, en tres corridas consecutivas**. Typecheck, lint y build limpios. Base de desarrollo intacta (17 migraciones, 12 conteos sin cambio).
+
+Riesgo: item 5 (entorno y despliegue). `EXTRACTION_QUEUE_NAME` tiene default igual al nombre vigente, así que un despliegue existente no cambia de cola al actualizar. Cambiarlo en un despliegue con trabajos pendientes los deja en la cola vieja: solo los recupera el barrido de arranque, que los busca por estado en `facturas` y no en la cola.

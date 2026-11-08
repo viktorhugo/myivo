@@ -46,6 +46,14 @@ export class RecuperacionArranqueService implements OnApplicationBootstrap {
     // hacerlo — reencolaría las facturas atascadas de TODAS las cuentas, y
     // las tomaría el worker de otro proceso con otra configuración.
     if (!this.procesaLaCola) {
+      // Dicho en voz alta a propósito: si TODOS los procesos tienen el worker
+      // apagado, las facturas que quedaron atascadas en una corrida anterior
+      // no las recupera nadie. Sin esta línea ese modo de falla no se ve en
+      // los logs — el servicio de la cola avisa que no procesa, pero no que
+      // además se salteó el barrido.
+      this.logger.log(
+        'EXTRACTION_WORKER_ENABLED=false: se omite el barrido de recuperación; otro proceso con el worker activo debe hacerlo',
+      );
       return;
     }
 

@@ -104,6 +104,16 @@ const baseEnvSchema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((valor) => valor === 'true'),
+  // Nombre base de la cola de extracción. Dos despliegues que comparten base
+  // de datos pero corren código distinto (una migración blue/green, o dos
+  // versiones en paralelo) necesitan colas separadas: con una sola, cada uno
+  // procesaría los trabajos del otro con su propia versión del pipeline.
+  //
+  // El default mantiene el nombre vigente, así que un despliegue existente no
+  // cambia de cola al actualizar. El `-v2` es histórico: la política de una
+  // cola es inmutable en pg-boss, y cambiarla exigió un nombre nuevo
+  // (ver extraction-queue.service.ts).
+  EXTRACTION_QUEUE_NAME: z.string().min(1).default('extraccion-factura-v2'),
 
   // Cada API key es opcional a nivel de forma: solo se exige la del
   // proveedor activo (ver superRefine abajo) — así no hace falta configurar

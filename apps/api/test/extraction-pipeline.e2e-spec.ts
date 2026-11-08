@@ -18,7 +18,7 @@ import { DuplicateMatchingService } from '../src/modules/invoices/duplicate-matc
 import { FacturaRepository } from '../src/modules/invoices/factura.repository';
 import { FileStorageService } from '../src/modules/invoices/file-storage.service';
 import { ExtractionProcessor } from '../src/modules/extraction/extraction.processor';
-import { COLA_EXTRACCION, ExtractionQueueService } from '../src/modules/extraction/extraction-queue.service';
+import { ExtractionQueueService } from '../src/modules/extraction/extraction-queue.service';
 import { INVOICE_EXTRACTOR } from '../src/modules/extraction/invoice-extractor.token';
 import { RecuperacionArranqueService } from '../src/modules/arranque/recuperacion-arranque.service';
 
@@ -350,7 +350,7 @@ describe('Pipeline de extracción: cola persistente y aislamiento de fallas (aud
 
       const [{ total }] = await prisma.$queryRaw<{ total: bigint }[]>`
         SELECT count(*) AS total FROM pgboss.job
-        WHERE name = ${COLA_EXTRACCION} AND data->>'facturaId' = ${facturaId}
+        WHERE name = ${extractionQueue.nombreDeCola} AND data->>'facturaId' = ${facturaId}
       `;
       expect(Number(total)).toBe(1);
     } finally {
@@ -386,7 +386,7 @@ describe('Pipeline de extracción: cola persistente y aislamiento de fallas (aud
 
       const [{ total }] = await prisma.$queryRaw<{ total: bigint }[]>`
         SELECT count(*) AS total FROM pgboss.job
-        WHERE name = ${COLA_EXTRACCION} AND data->>'facturaId' IN (${primera}, ${segunda})
+        WHERE name = ${extractionQueue.nombreDeCola} AND data->>'facturaId' IN (${primera}, ${segunda})
       `;
       expect(Number(total)).toBe(2);
     } finally {

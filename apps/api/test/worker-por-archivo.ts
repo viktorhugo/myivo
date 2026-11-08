@@ -26,3 +26,24 @@ const archivo = expect.getState().testPath ?? '';
 const procesa = ARCHIVOS_QUE_PROCESAN_LA_COLA.some((nombre) => archivo.endsWith(nombre));
 
 process.env.EXTRACTION_WORKER_ENABLED = procesa ? 'true' : 'false';
+
+/**
+ * Además del rol, cada archivo usa su PROPIA cola. Apagar el worker en los
+ * demás archivos quitaba la dirección obvia del problema, pero no la otra: el
+ * worker del archivo que sí procesa podía tomar trabajos que encolaron los
+ * otros, y su barrido de arranque reencola facturas atascadas de todas las
+ * cuentas, incluidas las de los otros archivos. Con una cola por archivo,
+ * ningún worker ve un trabajo que encoló otro archivo.
+ *
+ * Queda un resto, y conviene no fingir que no: el barrido de arranque del
+ * archivo que procesa recorre TODAS las cuentas (en producción tiene que
+ * hacerlo), así que puede reencolar —en su propia cola— facturas atascadas de
+ * otros archivos y extraerlas con su extractor falso. En la práctica la suite
+ * corre estable, pero si algún archivo empieza a fallar de forma intermitente
+ * con sus facturas ya extraídas, este es el camino que hay que revisar.
+ *
+ * El nombre se deriva del archivo, así que es estable entre corridas: la base
+ * de test termina con una cola por archivo e2e, no una por ejecución.
+ */
+const nombreArchivo = archivo.split('/').pop()?.replace(/\.e2e-spec\.ts$|\.spec\.ts$/, '') ?? 'sin-nombre';
+process.env.EXTRACTION_QUEUE_NAME = `prueba-${nombreArchivo}-v2`;
