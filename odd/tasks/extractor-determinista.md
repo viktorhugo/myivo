@@ -88,13 +88,13 @@ Aceptación: existe un arnés que corre los dos motores sobre un conjunto de doc
 | T3 | S1 | inline | hecha | Registro de motores + `EXTRACTION_ENGINE` con validación por motor. Ver L8. |
 | T4 | — | inline | hecha | `EXTRACTION_WORKER_ENABLED` + worker por archivo en los tests. Suite estable: 165/165 en tres corridas. Ver L9. |
 | T5 | S5 | inline | hecha | Contrato publicado en `contracts/`, generador y test de desincronización. Ver L11. |
-| T6 | S2, S7 | delegada | pendiente | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino QR + capa de texto de PDF. |
-| T7 | S6 | delegada | pendiente | Camino OCR: OpenCV + PaddleOCR + reglas de parseo colombianas con sus tests. |
+| T6 | S2, S7 | delegada | en curso | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino capa de texto de PDF + ensamblado desde el payload del QR. |
+| T7 | S6 | delegada | bloqueada | Camino OCR: OpenCV + PaddleOCR + parsers colombianos. Depende de T6 y de una decisión de disco (ver L12). |
 | T8 | S1, S7 | inline | pendiente | Adaptador `DeterministicInvoiceExtractor` en Node: timeouts, errores transitorios, e2e. |
 | T9 | S9 | inline | pendiente | Arnés de evaluación de los dos motores. |
 | T10 | S8 | inline | pendiente | Enmienda de la constitución. |
 
-Ruta de T4 y T5: delegada por el disparador de paralelismo del Writer trigger — son dos unidades de comportamiento independientes, con superficies de edición disjuntas dentro de `apps/extractor`, cada una de varios archivos. Se lanzan juntas solo cuando T3 fijó el contrato; antes de eso no son independientes.
+Ruta de T6 y T7: ver L12. NO van en paralelo — T7 depende del andamiaje de T6 (mismo `pyproject.toml`, mismo paquete), así que no son unidades independientes y el disparador de paralelismo no aplica.
 
 ## Log
 
@@ -302,3 +302,19 @@ Dato que apareció leyendo el CI y vale registrar: el job de la API corre `jest 
 Evidencia: `@cufeo/domain` 86/86 (10 suites), `@cufeo/api` 168/168 (23 suites). Typecheck y lint limpios en ambos paquetes.
 
 Riesgo: none. Agrega un archivo generado, su generador y sus tests; ningún camino existente cambia de comportamiento.
+
+### L12 — Correcciones al plan antes de delegar T6 (2026-11-08)
+
+**No hay paralelismo entre T6 y T7.** Lo había anotado al crear este documento y estaba mal. El disparador de paralelismo del Writer trigger exige unidades *independientes* con superficies disjuntas, y T7 necesita el `pyproject.toml`, el layout del paquete y el cargador del contrato que crea T6. Una entrega que depende de otra no es independiente. Van en secuencia. T6 se delega igual, por el motivo de contexto: es un servicio nuevo completo cuya salida en bruto no necesito conservar.
+
+**El servicio NO decodifica el QR.** Evité una segunda vuelta al puerto. Opciones que miré: (a) que el puerto cargue también el payload del QR, (b) que cada motor decodifique lo que necesita, (c) que el adaptador determinista reuse el decodificador que ya existe en Node.
+
+Elegí (c). `decodificarQrDeFactura(documento)` ya funciona en Node con jsQR y ya está probado; el adaptador de T8 lo llama y le manda el payload al servicio. Así hay UNA sola implementación de lectura de QR en el proyecto, el servicio no necesita una librería de QR, y el puerto no cambia dos veces en la misma feature. El costo es decodificar el QR dos veces en Node para una extracción determinista (el processor y el adaptador), sobre una imagen ya rasterizada y memoizada — barato frente a mantener dos lectores de QR en dos lenguajes.
+
+Entonces el servicio recibe `{bytes del documento, tipo, payload del QR ya interpretado}` y devuelve algo con la forma del contrato publicado.
+
+**Entorno verificado antes de delegar**, para no descubrirlo a mitad de camino: Python 3.13.7, `uv` 0.11.32, Podman 5.8.5. `paddlepaddle==3.0.0` y `paddleocr` resuelven para esta plataforma (macOS x86_64, Python 3.13) — se comprobó con `uv pip install --dry-run` en un venv desechable, no se instaló nada.
+
+**Restricción real de disco, que bloquea T7.** La máquina tiene 6.6 GB libres. Una imagen con PaddleOCR y OpenCV pesa del orden de 2-4 GB, y ya hubo un incidente en este proyecto donde un `podman build` dejó el disco en 178 MB. No voy a construir esa imagen sin que el usuario decida. T6 no tiene ese problema: sus dependencias (FastAPI, pypdfium2) son chicas.
+
+Decisión deliberada de no verificar PaddleOCR en caliente todavía: el objetivo de producción es un contenedor linux/amd64, así que una prueba en macOS diría poco de lo que importa, y la prueba que sí importa es justamente la que no cabe en el disco disponible.
