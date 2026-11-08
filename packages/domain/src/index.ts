@@ -1,4 +1,5 @@
 export * from './ports/invoice-extractor.port';
+export * from './ports/contrato-extraccion';
 export * from './state-machine/factura-estado';
 export * from './entities/factura';
 export * from './entities/item-factura';

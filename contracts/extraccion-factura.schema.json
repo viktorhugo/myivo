@@ -1,0 +1,268 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "comercioNombre": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "comercioNIT": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "fechaHoraCompra": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "moneda": {
+      "type": "string",
+      "minLength": 1
+    },
+    "subtotalCentavos": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ivaPorTarifa": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tarifa": {
+            "type": "number"
+          },
+          "valorCentavos": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "tarifa",
+          "valorCentavos"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "impuestoConsumoCentavos": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "propinaCentavos": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "totalCentavos": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "medioPago": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "efectivo",
+            "tarjeta_debito",
+            "tarjeta_credito",
+            "transferencia_pse",
+            "billetera_digital"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "adquirienteNombre": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "adquirienteIdentificacion": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "cufeImpreso": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "múltiplesDocumentos": {
+      "type": "boolean"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "descripcion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cantidad": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valorUnitarioCentavos": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valorTotalCentavos": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confianza": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "descripcion",
+          "cantidad",
+          "valorUnitarioCentavos",
+          "valorTotalCentavos",
+          "confianza"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "confianzaCampos": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "comercioNombre",
+          "comercioNIT",
+          "fechaHoraCompra",
+          "moneda",
+          "subtotalCentavos",
+          "ivaPorTarifa",
+          "impuestoConsumoCentavos",
+          "propinaCentavos",
+          "totalCentavos",
+          "medioPago",
+          "adquirienteNombre",
+          "adquirienteIdentificacion"
+        ]
+      },
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      }
+    }
+  },
+  "required": [
+    "comercioNombre",
+    "comercioNIT",
+    "fechaHoraCompra",
+    "moneda",
+    "subtotalCentavos",
+    "ivaPorTarifa",
+    "impuestoConsumoCentavos",
+    "propinaCentavos",
+    "totalCentavos",
+    "medioPago",
+    "adquirienteNombre",
+    "adquirienteIdentificacion",
+    "cufeImpreso",
+    "múltiplesDocumentos",
+    "items",
+    "confianzaCampos"
+  ],
+  "additionalProperties": false
+}

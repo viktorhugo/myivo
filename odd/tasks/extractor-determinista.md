@@ -87,7 +87,7 @@ Aceptación: existe un arnés que corre los dos motores sobre un conjunto de doc
 | T2 | S4 | inline | hecha | Persistir el payload del QR. Migración aplicada a test y a desarrollo (ver L6). |
 | T3 | S1 | inline | hecha | Registro de motores + `EXTRACTION_ENGINE` con validación por motor. Ver L8. |
 | T4 | — | inline | hecha | `EXTRACTION_WORKER_ENABLED` + worker por archivo en los tests. Suite estable: 165/165 en tres corridas. Ver L9. |
-| T5 | S5 | inline | pendiente | Contrato: JSON Schema generado del zod del dominio + tests de contrato. |
+| T5 | S5 | inline | hecha | Contrato publicado en `contracts/`, generador y test de desincronización. Ver L11. |
 | T6 | S2, S7 | delegada | pendiente | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino QR + capa de texto de PDF. |
 | T7 | S6 | delegada | pendiente | Camino OCR: OpenCV + PaddleOCR + reglas de parseo colombianas con sus tests. |
 | T8 | S1, S7 | inline | pendiente | Adaptador `DeterministicInvoiceExtractor` en Node: timeouts, errores transitorios, e2e. |
@@ -280,3 +280,25 @@ Resto que NO quedó cerrado, dicho explícitamente en el comentario del archivo 
 Evidencia: suite completa de la API **168/168, 23 de 23 suites, en tres corridas consecutivas**. Typecheck, lint y build limpios. Base de desarrollo intacta (17 migraciones, 12 conteos sin cambio).
 
 Riesgo: item 5 (entorno y despliegue). `EXTRACTION_QUEUE_NAME` tiene default igual al nombre vigente, así que un despliegue existente no cambia de cola al actualizar. Cambiarlo en un despliegue con trabajos pendientes los deja en la cola vieja: solo los recupera el barrido de arranque, que los busca por estado en `facturas` y no en la cola.
+
+### L11 — T5 cerrada: el contrato publicado como JSON Schema (2026-11-08)
+
+Cierra la mitad de S5 que se puede cerrar hoy. El esquema de salida de una extracción sigue viviendo una sola vez, en el zod de `invoice-extractor.port.ts`; `contracts/extraccion-factura.schema.json` es su proyección para quien no puede importar TypeScript.
+
+Decisiones:
+
+- **Archivo versionado, no generado al construir la imagen.** Así un cambio de contrato aparece en el diff, que es justo el momento en que el otro lado tiene que enterarse. Generado con `pnpm --filter @cufeo/domain contrato:generar`, indentado y con salto final para que el diff se lea línea por línea.
+- **El test es el recordatorio, no la disciplina.** `test/contrato-extraccion.spec.ts` compara el archivo publicado contra `z.toJSONSchema()` en vivo. Nadie necesita acordarse de regenerar: si el zod cambió y el archivo no, falla el test. Y la lista de campos del segundo caso se deriva de `extractedInvoiceDataSchema.shape`, así que agregar un campo al dominio no obliga a tocar el test.
+- **El generador corre sobre `dist/`, no sobre las fuentes**, para no necesitar un runtime de TypeScript; el script de npm construye antes.
+
+Se comprobó que el test sirve, no solo que pasa: con un `campoInventado` agregado a mano al archivo publicado, 2 de sus 3 casos fallan. Después se restauró y se verificó que el árbol quedó limpio.
+
+CI ya lo cubre sin cambios: `pnpm exec turbo run test --filter=@cufeo/domain` corre esta suite.
+
+La otra mitad de S5 —el test de contrato del lado de Python— entra en T6, que es cuando existe el servicio que lo consume. No se adelanta un test de un lado que no está escrito.
+
+Dato que apareció leyendo el CI y vale registrar: el job de la API corre `jest --runInBand`, o sea en serie. La carrera de la cola de L5/L9 nunca habría aparecido en CI, solo en local — lo que explica por qué sobrevivió tanto sin que nadie la viera.
+
+Evidencia: `@cufeo/domain` 86/86 (10 suites), `@cufeo/api` 168/168 (23 suites). Typecheck y lint limpios en ambos paquetes.
+
+Riesgo: none. Agrega un archivo generado, su generador y sus tests; ningún camino existente cambia de comportamiento.
