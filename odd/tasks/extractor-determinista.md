@@ -105,7 +105,7 @@ Aceptación: ningún campo entra al contrato sin (a) evidencia de que aparece en
 | T4 | — | inline | hecha | `EXTRACTION_WORKER_ENABLED` + worker por archivo en los tests. Suite estable: 165/165 en tres corridas. Ver L9. |
 | T5 | S5 | inline | hecha | Contrato publicado en `contracts/`, generador y test de desincronización. Ver L11. |
 | T6 | S2, S7 | delegada | en curso | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino capa de texto de PDF + ensamblado desde el payload del QR. |
-| T7 | S6 | delegada | bloqueada | Camino OCR: OpenCV + PaddleOCR + parsers colombianos. Depende de T6 y de una decisión de disco (ver L12). |
+| T7 | S6 | delegada | bloqueada | Camino OCR. **El motor cambia: ONNX, no paddlepaddle** (ver L15). Depende de T6 y de liberar disco. |
 | T8 | S1, S7 | inline | pendiente | Adaptador `DeterministicInvoiceExtractor` en Node: timeouts, errores transitorios, e2e. |
 | T9 | S9 | inline | pendiente | Arnés de evaluación de los dos motores. |
 | T10 | S8 | inline | pendiente | Enmienda de la constitución. |
@@ -389,3 +389,32 @@ RED observado antes de implementar: el test del fixture de bajo contraste falla 
 Suite completa de la API: 171/171, 24 de 24 suites.
 
 Riesgo: none. Cambia solo el preprocesamiento del camino de lectura de QR, en la dirección de leer MÁS QR de los que leía, y queda fijado por tres tests.
+
+### L15 — PaddleOCR medido en caliente: el motor cambia (2026-11-08)
+
+El usuario pidió revisar bien e instalar PaddleOCR + OpenCV. Se instaló y se midió sobre una tirilla POS sintética en español de 620x618 px con ruido, desenfoque leve y sombra lateral. Los resultados cambian la decisión de S2 para el camino de OCR.
+
+**Dos trampas de configuración, antes de medir nada:**
+
+1. `lang='latin'` **no existe** en PaddleOCR 3.7.0, aunque la documentación consultada en L11 de `mejoras-auditoria-integral` listaba un modelo "latin" de PP-OCRv5. Lanza `ValueError: No models are available`. Lo que funciona es `lang='es'`, que internamente resuelve a `latin_PP-OCRv5_mobile_rec` — el modelo existe, no el valor de `lang`.
+2. El default `ocr_version=None` **crashea** con `(InvalidArgument) Type of attribute: strides is not right`. O sea que `PaddleOCR(lang='es')` tal cual no arranca; hay que fijar `ocr_version='PP-OCRv5'` explícito.
+
+**Medición, mismo documento, mismas dos inferencias seguidas:**
+
+| | PaddleOCR 3.7.0 + paddlepaddle 3.0.0 | RapidOCR + onnxruntime 1.23.2 |
+|---|---|---|
+| Inicialización | 2.4 s / 406 MB | 0.0 s / 70 MB |
+| 1ª inferencia | 21.7 s / **5196 MB** | 1.7 s / 398 MB |
+| 2ª inferencia | 28.3 s / **6408 MB** | 0.9 s / 502 MB |
+| Tamaño instalado | 841 MB | 273 MB |
+| Líneas leídas | 23 | 21 |
+
+**La memoria CRECE entre inferencias con paddlepaddle**: 5.2 GB → 6.4 GB. No es un pico puntual, es el issue PaddlePaddle/PaddleOCR#17955 manifestándose en forma más suave que los 43 GB reportados. Acotar hilos (`OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `FLAGS_use_mkldnn=0`) no cambió nada. El `mem_limit: 512m` que T6 puso en compose haría OOM en la primera factura, y subirlo a 8 GB para una tirilla de 620 px no es una opción en un VPS chico.
+
+Unidad verificada antes de creer las cifras: en macOS `ru_maxrss` viene en bytes (proceso vacío = 9.8 MB con la misma fórmula), así que los MB son reales.
+
+**Decisión: el motor de OCR pasa a ONNX, no paddlepaddle.** Se conservan los modelos de PaddleOCR, que es de donde venía el argumento de precisión — RapidOCR corre PP-OCRv6_rec_small, más nuevo que el v5 que usa el otro camino. Lo que se descarta es el framework, no el modelo. 13 a 30 veces más rápido, 13 veces menos memoria, un tercio del tamaño instalado, y precisión equivalente en este documento.
+
+**Hallazgo de ingeniería para T7, más importante que la elección de motor:** los dos motores agrupan las cajas de texto distinto y los dos produjeron al menos una línea con la cantidad pegada al precio. RapidOCR leyó `18.900` donde la verdad es cantidad 1 y precio 8.900; PaddleOCR pegó `3 11.400`. **Un monto leído del texto concatenado de una línea es exactamente el modo de falla silencioso que este proyecto más teme.** T7 debe parsear importes desde la geometría de cada caja (columnas), nunca desde el texto unido de la línea, y el parser de montos debe rechazar un token que contenga más de un número.
+
+**Disco**: la prueba dejó el equipo en 1 GB libre. Se recuperaron 1.3 GB limpiando la caché de descargas de `uv` y 841 MB borrando el venv de la prueba de paddle. Quedan ~2 GB. `~/.paddlex` (294 MB de modelos descargados) está en el home del usuario y no se toca sin que lo decida.
