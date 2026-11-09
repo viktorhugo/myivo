@@ -418,3 +418,22 @@ Unidad verificada antes de creer las cifras: en macOS `ru_maxrss` viene en bytes
 **Hallazgo de ingeniería para T7, más importante que la elección de motor:** los dos motores agrupan las cajas de texto distinto y los dos produjeron al menos una línea con la cantidad pegada al precio. RapidOCR leyó `18.900` donde la verdad es cantidad 1 y precio 8.900; PaddleOCR pegó `3 11.400`. **Un monto leído del texto concatenado de una línea es exactamente el modo de falla silencioso que este proyecto más teme.** T7 debe parsear importes desde la geometría de cada caja (columnas), nunca desde el texto unido de la línea, y el parser de montos debe rechazar un token que contenga más de un número.
 
 **Disco**: la prueba dejó el equipo en 1 GB libre. Se recuperaron 1.3 GB limpiando la caché de descargas de `uv` y 841 MB borrando el venv de la prueba de paddle. Quedan ~2 GB. `~/.paddlex` (294 MB de modelos descargados) está en el home del usuario y no se toca sin que lo decida.
+
+### L16 — Revisión de Veryfi como referente: lo aprovechable es su taxonomía (2026-11-08)
+
+Pedido del usuario: revisar cómo hace este proceso Veryfi. Se leyó su documentación (`docs.veryfi.com`, la página de tecnología y la de procesar un documento). La búsqueda web amplia no se pudo hacer: límite de 5 horas alcanzado.
+
+**No publican sus internos.** Nada sobre plantillas contra modelos propios contra LLM, nada sobre las etapas del pipeline, nada sobre cómo manejan inclinación o desenfoque. El único número de precisión es un titular de blog ("99.56% en recibos de gastos") sin método declarado — no se usa como evidencia de nada.
+
+**Lo aprovechable es su superficie de API**, que revela qué campos considera necesarios un producto maduro de este espacio. Cuatro aprendizajes que cambian nuestro diseño:
+
+1. **Dos confianzas, no una.** Devuelven `score` (qué tan seguro está el modelo de que el valor predicho pertenece a ese campo) y por separado `ocr_score`. Son preguntas distintas: "¿leí bien estos caracteres?" contra "¿este valor va en este campo?". Nuestro `confianzaCampos` las mezcla en un solo número, así que un total leído nítido pero tomado de la casilla equivocada es indistinguible de uno leído con dificultad en la casilla correcta. Candidato fuerte para S10.
+2. **`tax_lines` con `base`**, además de `name`, `rate`, `total` y `total_inclusive`. Nuestro `ivaPorTarifa` es solo `{tarifa, valorCentavos}`. En T6 el escritor tuvo que negarse a emitir una línea de IVA cuando el QR daba el monto sin base para dividir (ver L13): guardar la base resuelve ese caso en vez de derivarlo o descartarlo.
+3. **`bounding_boxes` como opción**, formato `[página, x1, y1, x2, y2]`. Confirma de forma independiente el hallazgo de L15: un producto maduro expone la geometría porque es la que resuelve las columnas de una tirilla. Refuerza el requisito ya anotado para T7.
+4. **Señales de calidad del documento**: `is_blurry` por página y la rotación detectada. Hoy no reportamos ninguna — una foto borrosa simplemente extrae mal y el usuario no sabe por qué. Candidato para S10.
+
+Campos suyos que amplían la lista de candidatos de S10: `line_items` con `text`, `type`, `price`, `quantity`, `tax`, `total`, `subtotal` y `sku`; y `ocr_text` crudo (nosotros ya guardamos el equivalente en `extracciones_crudas`).
+
+**Dos decisiones nuestras que quedan validadas por contraste**: su array `warnings` MARCA problemas de integridad ("subtotal que no coincide con la suma de los ítems") en vez de rechazar el documento, misma filosofía que `verificarCuadreMonetario`; y tienen `is_duplicate`, igual que nuestra detección de duplicados.
+
+Detalle operativo anotado para T8: su API tiene un corte de 120 s en el balanceador y lo resuelven con una cabecera `Idempotency-Key`. Nuestro adaptador hablará con un servicio en la red interna sin balanceador, pero la idea de que un reintento no duplique trabajo ya la cubre el `singletonKey` de pg-boss (ver `extraction-queue.service.ts`).
