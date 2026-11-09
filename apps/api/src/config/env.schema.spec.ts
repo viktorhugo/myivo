@@ -25,9 +25,15 @@ describe('EXTRACTION_ENGINE', () => {
   });
 
   it('acepta cualquier id que el registro de motores declare', () => {
+    // Cada motor exige su propia configuración, así que se le da la de todos;
+    // lo que se verifica acá es que el id sea aceptado, no los requisitos.
+    const configDeTodosLosMotores = {
+      ANTHROPIC_API_KEY: 'clave',
+      EXTRACTOR_URL: 'http://extractor:8000',
+    };
     for (const motor of EXTRACTION_ENGINE_IDS) {
       expect(() =>
-        validateEnv({ ...ENTORNO_BASE, ANTHROPIC_API_KEY: 'clave', EXTRACTION_ENGINE: motor }),
+        validateEnv({ ...ENTORNO_BASE, ...configDeTodosLosMotores, EXTRACTION_ENGINE: motor }),
       ).not.toThrow();
     }
   });
@@ -70,6 +76,34 @@ describe('EXTRACTION_WORKER_ENABLED', () => {
         EXTRACTION_WORKER_ENABLED: 'quizas',
       }),
     ).toThrow(/EXTRACTION_WORKER_ENABLED/);
+  });
+});
+
+describe('requisitos de entorno del motor deterministic', () => {
+  it('exige EXTRACTOR_URL, porque el motor no puede adivinar dónde vive el servicio', () => {
+    expect(() =>
+      validateEnv({ ...ENTORNO_BASE, EXTRACTION_ENGINE: 'deterministic' }),
+    ).toThrow(/EXTRACTOR_URL/);
+  });
+
+  it('no exige ninguna API key de LLM: este motor no usa un modelo', () => {
+    const env = validateEnv({
+      ...ENTORNO_BASE,
+      EXTRACTION_ENGINE: 'deterministic',
+      EXTRACTOR_URL: 'http://extractor:8000',
+    });
+    expect(env.EXTRACTION_ENGINE).toBe('deterministic');
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+  });
+
+  it('rechaza una URL inválida en vez de descubrirlo en la primera factura', () => {
+    expect(() =>
+      validateEnv({
+        ...ENTORNO_BASE,
+        EXTRACTION_ENGINE: 'deterministic',
+        EXTRACTOR_URL: 'extractor:8000',
+      }),
+    ).toThrow(/EXTRACTOR_URL/);
   });
 });
 

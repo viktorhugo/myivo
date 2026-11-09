@@ -3,6 +3,7 @@ import type { InvoiceExtractor } from '@cufeo/domain';
 import type { Env } from '../../config/env.schema';
 import type { ExtractionEngine } from '../../config/extraction-engines';
 import { crearMotorLlm } from './motor-llm';
+import { DeterministicInvoiceExtractorAdapter } from './motor-determinista.adapter';
 
 export type FabricaDeMotor = (configService: ConfigService<Env, true>) => InvoiceExtractor;
 
@@ -23,4 +24,5 @@ export type FabricaDeMotor = (configService: ConfigService<Env, true>) => Invoic
  */
 export const REGISTRO_MOTORES = {
   llm: crearMotorLlm,
+  deterministic: (configService) => new DeterministicInvoiceExtractorAdapter(configService),
 } as const satisfies Record<ExtractionEngine, FabricaDeMotor>;

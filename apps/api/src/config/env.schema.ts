@@ -114,6 +114,24 @@ const baseEnvSchema = z.object({
   // cola es inmutable en pg-boss, y cambiarla exigió un nombre nuevo
   // (ver extraction-queue.service.ts).
   EXTRACTION_QUEUE_NAME: z.string().min(1).default('extraccion-factura-v2'),
+  // Solo lo mira el motor `deterministic`. Sin default a propósito: el
+  // servicio vive en la red interna de compose y su nombre de host depende
+  // del despliegue, así que adivinarlo sería arrancar apuntando a un sitio
+  // que no existe y descubrirlo en la primera factura.
+  //
+  // El refinamiento de protocolo no es decorativo: `z.string().url()` acepta
+  // `extractor:8000`, porque `new URL()` lo parsea feliz con protocolo
+  // `extractor:`. Sin esto, una URL sin esquema pasaba la validación de
+  // arranque y recién fallaba en la primera factura. Es la misma trampa que
+  // hacía que un QR de campos clave-valor se guardara entero como CUFE
+  // (ver packages/domain/src/tax-rules/qr-dian.ts).
+  EXTRACTOR_URL: z
+    .string()
+    .url()
+    .refine((valor) => /^https?:$/.test(new URL(valor).protocol), {
+      message: 'Debe empezar con http:// o https://',
+    })
+    .optional(),
 
   // Cada API key es opcional a nivel de forma: solo se exige la del
   // proveedor activo (ver superRefine abajo) — así no hace falta configurar
@@ -146,6 +164,16 @@ const REQUISITOS_POR_MOTOR = {
         code: 'custom',
         path: [claveRequerida],
         message: `Requerida porque EXTRACTION_ENGINE="llm" y EXTRACTION_PROVIDER="${config.EXTRACTION_PROVIDER}"`,
+      });
+    }
+  },
+  deterministic: (config: z.infer<typeof baseEnvSchema>, ctx: z.RefinementCtx) => {
+    if (!config.EXTRACTOR_URL) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['EXTRACTOR_URL'],
+        message:
+          'Requerida porque EXTRACTION_ENGINE="deterministic" — p. ej. http://extractor:8000 en la red interna de compose',
       });
     }
   },

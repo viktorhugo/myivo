@@ -32,7 +32,7 @@ services:
     env_file:
       - apps/api/.env
     environment:
-      # Las 3 ganan sobre lo que traiga apps/api/.env — ninguna es una
+      # Las 4 ganan sobre lo que traiga apps/api/.env — ninguna es una
       # elección de negocio del usuario, las determina esta topología de
       # compose (que solo existe para correr en producción; el flujo de
       # desarrollo usa `pnpm --filter @cufeo/api dev` directo en el host, sin
@@ -43,8 +43,14 @@ services:
       # fijo en production activa el rate limiter de Better Auth (FR-008,
       # research.md § 3) sin depender de que quien despliegue se acuerde de
       # cambiarlo a mano en apps/api/.env.
+      # EXTRACTOR_URL sigue el mismo criterio que DATABASE_URL: el servicio se
+      # alcanza por nombre en la red interna, nunca por localhost ni por un
+      # puerto publicado (el contenedor `extractor` no publica ninguno).
+      # Apuntarla no activa nada: elegir ese motor es EXTRACTION_ENGINE, que
+      # sí es decisión del usuario y vive en apps/api/.env.
       IMAGE_STORAGE_PATH: /data/invoices
       DATABASE_URL: postgresql://${POSTGRES_USER:-cufeo}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-cufeo}
+      EXTRACTOR_URL: http://extractor:8000
       NODE_ENV: production
     volumes:
       - invoice_images:/data/invoices

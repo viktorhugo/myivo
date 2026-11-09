@@ -106,7 +106,7 @@ Aceptación: ningún campo entra al contrato sin (a) evidencia de que aparece en
 | T5 | S5 | inline | hecha | Contrato publicado en `contracts/`, generador y test de desincronización. Ver L11. |
 | T6 | S2, S7 | delegada | en curso | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino capa de texto de PDF + ensamblado desde el payload del QR. |
 | T7 | S6 | delegada | hecha | Camino OCR sobre ONNX. Imagen construida y corrida. Ver L17. |
-| T8 | S1, S7 | inline | pendiente | Adaptador `DeterministicInvoiceExtractor` en Node: timeouts, errores transitorios, e2e. |
+| T8 | S1, S7 | inline | hecha | Adaptador en Node + motor `deterministic` registrado. Integración real probada. Ver L18. |
 | T9 | S9 | inline | pendiente | Arnés de evaluación de los dos motores. |
 | T10 | S8 | inline | pendiente | Enmienda de la constitución. |
 
@@ -473,3 +473,31 @@ Evidencia: `uv run python -m pytest` **131 passed** (60 de T6 + 66 de T7 + 5 mí
 Nota al margen: se corrigió el texto de S6, que decía "CUFE de 96 caracteres hexadecimales" y contradecía tanto a `qr-dian.ts` como a esta implementación — L4 ya había establecido que se aceptan 64 y 96.
 
 Riesgo: item 3 (los tres cambios de comportamiento de arriba; el 422 es el único donde algo que antes respondía ahora falla, y solo afecta entradas que el adaptador de Node no debería mandar) e item 5 (cuatro dependencias nuevas con un tope deliberado en `onnxruntime<1.24` —la 1.23.2 es la última con ruedas para macOS x86_64, sin ese tope `uv lock` no resuelve un solo lockfile que sirva en este Mac Intel y en linux/amd64—, un `mem_limit` cambiado, y un Dockerfile que ahora instala `libglib2.0-0`; mitigado por haber construido la imagen, corrido el contenedor bajo las restricciones del compose y ejercitado `/health` y `/extract` incluidas una foto de 12 MP y una entrada inválida).
+
+### L18 — T8 cerrada: los dos motores conviviendo de verdad (2026-11-09)
+
+Cierra S1 completa: ya hay **dos implementaciones de extracción seleccionables por variable de entorno**, que es la petición original del usuario (L1).
+
+`DeterministicInvoiceExtractorAdapter` implementa el puerto `InvoiceExtractor` y habla HTTP con `apps/extractor`. Registrado con las tres cosas que el compilador exige: el id `deterministic` en `EXTRACTION_ENGINE_IDS`, su fábrica en `REGISTRO_MOTORES`, y sus requisitos de entorno en `REQUISITOS_POR_MOTOR`. Agregar el motor **no tocó `extraction.module.ts` ni el dominio ni el otro motor**, que era justamente la promesa de T3 — y recién ahora queda demostrada en vez de afirmada.
+
+Decisiones:
+
+- **El QR lo lee Node, no el servicio.** El adaptador llama a `decodificarQrDeFactura` y reenvía el payload ya interpretado, con los nombres en español del dominio, para que el servicio no remapee nada. Una sola implementación de lectura de QR en el proyecto (ver L14).
+- **Timeout de 30 s**, no los 2 minutos de un proveedor de LLM. La medición de T7 dio 3.8 s para una foto de 12 MP y 4.8 s dentro del contenedor, así que 30 s es margen amplio: un intento que pasa de eso no está lento, está colgado, y la cola lo reintenta mejor que esperarlo.
+- **La clasificación de errores no se duplica.** El adaptador solo se asegura de que el código HTTP llegue con la forma que `esErrorTransitorio` sabe leer (un `status` numérico). 422 y 413 quedan permanentes —reintentarlos daría igual—, 500/502/503/504 transitorios, y un fallo de red o un timeout también transitorios por el `code` y el `name` que ya reconocía ese clasificador.
+- `EXTRACTOR_URL` **sin default**: el servicio vive en la red interna y su nombre de host depende del despliegue, así que adivinarlo sería arrancar apuntando a un sitio que no existe. En `docker-compose.yml` la fija la topología (`http://extractor:8000`), igual que `DATABASE_URL`; apuntarla no activa nada, elegir el motor sigue siendo `EXTRACTION_ENGINE` en `apps/api/.env`.
+
+**Un agujero de validación encontrado escribiendo el test, y es la misma trampa de siempre en este proyecto.** El test "rechaza una URL inválida" falló: `z.string().url()` **acepta `extractor:8000`**, porque `new URL()` lo parsea feliz con protocolo `extractor:`. Sin eso, una URL sin esquema pasaba la validación de arranque y recién fallaba en la primera factura. Es exactamente el mismo mecanismo que hacía que un QR de campos clave-valor se guardara entero como CUFE (L4). Arreglado con un refinamiento que exige `http:` o `https:`, y el comentario lo liga a ese antecedente.
+
+Anotado y NO tocado: `BETTER_AUTH_URL` y `WEB_ORIGIN` usan el mismo `z.string().url()` y tienen el mismo agujero. Son preexistentes y cambiarlos podría romper una configuración que hoy funciona, así que no entran en T8 — queda dicho acá en vez de arreglado a escondidas.
+
+**Integración real probada**, no solo con dobles: se levantó el servicio Python y se le pegó con el adaptador compilado de Node, sobre el fixture de QR de bajo contraste que se creó en L14.
+
+- `validarExtraccion` OK; NIT `900123456`, total 178500000, subtotal 150000000, los cuatro campos del QR a confianza 1.0; `verificarCuadreMonetario` con diferencia 0.
+- Bytes que no son imagen: **422**, y `esErrorTransitorio` lo clasifica **false** — la cola no lo reintenta, que es lo correcto para un error permanente.
+
+Eso encadena todo lo construido en esta sesión: el `normalize()` de L14 hace legible el QR, el adaptador de T8 lo reenvía, el servicio de T6 mapea los campos del anexo DIAN, y el dominio de T1 valida el resultado.
+
+Evidencia: `@cufeo/api` **188/188** (25 suites), `@cufeo/domain` 86/86, typecheck y lint limpios, base de desarrollo intacta.
+
+Riesgo: item 5 (entorno y despliegue) — una variable de entorno nueva y una línea en `docker-compose.yml`. `EXTRACTION_ENGINE` sigue en `llm` por defecto, así que un despliegue existente no cambia de comportamiento al actualizar; elegir el motor nuevo es un acto deliberado y el arranque falla rápido si falta su configuración.

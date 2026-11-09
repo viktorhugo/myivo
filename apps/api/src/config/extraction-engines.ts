@@ -12,6 +12,6 @@
  * un id acá, su fábrica en `registro-motores.ts`, y sus requisitos de entorno
  * en `env.schema.ts`.
  */
-export const EXTRACTION_ENGINE_IDS = ['llm'] as const;
+export const EXTRACTION_ENGINE_IDS = ['llm', 'deterministic'] as const;
 
 export type ExtractionEngine = (typeof EXTRACTION_ENGINE_IDS)[number];
