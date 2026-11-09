@@ -13,7 +13,8 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "migrar:datos-existentes": "tsx scripts/migrar-datos-existentes.ts",
-    "purgar:cuentas-eliminadas": "tsx scripts/purgar-cuentas-eliminadas.ts"
+    "purgar:cuentas-eliminadas": "tsx scripts/purgar-cuentas-eliminadas.ts",
+    "arnes:qr": "tsx scripts/arnes-extraccion.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",

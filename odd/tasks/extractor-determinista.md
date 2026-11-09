@@ -107,7 +107,7 @@ Aceptación: ningún campo entra al contrato sin (a) evidencia de que aparece en
 | T6 | S2, S7 | delegada | en curso | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino capa de texto de PDF + ensamblado desde el payload del QR. |
 | T7 | S6 | delegada | hecha | Camino OCR sobre ONNX. Imagen construida y corrida. Ver L17. |
 | T8 | S1, S7 | inline | hecha | Adaptador en Node + motor `deterministic` registrado. Integración real probada. Ver L18. |
-| T9 | S9 | inline | pendiente | Arnés de evaluación de los dos motores. |
+| T9 | S9 | inline | hecha | Arnés con censo de QR. Primera medición real, y el defecto que la contaminaba. Ver L19. |
 | T10 | S8 | inline | pendiente | Enmienda de la constitución. |
 
 Ruta de T6 y T7: ver L12. NO van en paralelo — T7 depende del andamiaje de T6 (mismo `pyproject.toml`, mismo paquete), así que no son unidades independientes y el disparador de paralelismo no aplica.
@@ -501,3 +501,42 @@ Eso encadena todo lo construido en esta sesión: el `normalize()` de L14 hace le
 Evidencia: `@cufeo/api` **188/188** (25 suites), `@cufeo/domain` 86/86, typecheck y lint limpios, base de desarrollo intacta.
 
 Riesgo: item 5 (entorno y despliegue) — una variable de entorno nueva y una línea en `docker-compose.yml`. `EXTRACTION_ENGINE` sigue en `llm` por defecto, así que un despliegue existente no cambia de comportamiento al actualizar; elegir el motor nuevo es un acto deliberado y el arranque falla rápido si falta su configuración.
+
+### L19 — T9: el arnés, y cómo la primera medición casi me hizo afirmar una falsedad (2026-11-09)
+
+Cierra S9 en su parte útil hoy: existe el arnés y ya produjo una medición sobre documentos reales. `apps/api/scripts/arnes-extraccion.ts`, corre con `pnpm --filter @cufeo/api arnes:qr`.
+
+No es un test, y por eso vive en `scripts/`: una medición que rompe el build cuando baja un número presiona a maquillar el número. Imprime SOLO agregados en consola; el detalle por documento va a `data/censo-qr.json`, que está en `.gitignore` porque son facturas reales del usuario.
+
+**El censo de QR es la medición decisiva de toda la feature**, y es gratis y local: con QR y campos, el motor determinista resuelve la factura exacta sin modelo; sin QR solo queda OCR, que es donde un modelo de visión todavía tiene ventaja.
+
+**Tres correcciones sucesivas, cada una porque desconfié del número anterior:**
+
+1. **Primera corrida: 579 documentos, 0.7% con QR, 0% con campos del anexo.** Casi lo reporto así. Pero un promedio de 79 KB es muy chico para fotos de celular, y al mirar la distribución la **mediana era 0 KB**: p25, p50 y p75 todos en cero. De 12 imágenes muestreadas, 11 ilegibles.
+2. **La causa: 546 de los 579 archivos son de 19 bytes y dicen `contenido de prueba`.** Los escriben los tests e2e (`crearFacturaConArchivo()`) en `data/invoices`, que es el almacenamiento de DESARROLLO, junto a las facturas reales, y nunca los limpian. O sea que mi "medición" era sobre basura que el propio proyecto generó. Si lo hubiera reportado, le habría dicho al usuario que sus facturas no traen QR — exactamente la clase de afirmación que S9 existe para impedir.
+3. **Segunda corrida, excluyendo lo que no es un documento: 33 legibles, 12.1% con QR.** Mejor, pero los tamaños se repetían sospechosamente (452 KB tres veces, 221 cuatro, 2728 cuatro). Son el mismo documento guardado varias veces: se guarda uno por captura, y probar la detección de duplicados implica capturar el mismo a propósito. Agregada deduplicación por hash de contenido.
+
+**Medición honesta, sobre documentos DISTINTOS:**
+
+| | valor |
+|---|---|
+| Archivos en el almacenamiento | 579 |
+| Que no son documentos (excluidos) | 546 |
+| Archivos legibles | 33 |
+| **Documentos distintos** | **15** |
+| PDF / imagen | 3 / 12 |
+| Con QR legible | 2 (13.3%) |
+| Que identifican documento | 1 (6.7%), **solo por URL** |
+| Con algún campo del Anexo DIAN | **0 (0.0%)** |
+
+**Qué se puede y qué NO se puede concluir de esto.** 15 documentos es una muestra demasiado chica para afirmar nada sobre el comportamiento del sistema. Lo que sí es un hecho verificado: en los documentos que este usuario tiene capturados hoy, **ningún QR trae los campos clave-valor del anexo** — el único que identifica un documento lo hace por URL. Eso significa que el mapeo de `NumFac`/`ValFac`/`ValTolFac` que construyó T6 no tiene aplicación todavía, aunque el CUFE de una URL sí sirve: alimenta la conciliación DIAN que el proyecto ya tiene. La hipótesis a confirmar a medida que el usuario capture es que son mayoritariamente tiquetes POS y no facturas electrónicas, y un tiquete POS legítimamente no trae QR.
+
+**El defecto arreglado, que es lo más valioso de T9.** `jest.setup.ts` ahora apunta `IMAGE_STORAGE_PATH` a un directorio temporal (`mkdtempSync`), mismo criterio que ya se usaba para `DATABASE_URL`. Verificado: 579 archivos antes de correr los e2e, 579 después. Antes crecía en cada corrida, sin tope, y encima hacía imposible medir.
+
+Los 546 archivos de basura ya acumulados NO se borraron: están en el mismo directorio que las facturas reales del usuario, y el Principio I de la constitución es literalmente sobre la inmutabilidad de esa evidencia. Es decisión del usuario.
+
+El arnés queda sin su modo de comparación entre motores: correr el motor LLM sobre facturas reales las manda a un tercero y cuesta dinero por documento, así que tiene que ser opt-in explícito del usuario, y con 15 documentos distintos el resultado no justificaría el gasto todavía.
+
+Evidencia: 188/188 en la API (25 suites), typecheck limpio.
+
+Riesgo: none. Agrega un script de medición que solo lee, y redirige la escritura de los tests a un temporal — ningún camino de producción cambia.
