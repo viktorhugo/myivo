@@ -12,7 +12,6 @@ is the failure mode this whole service is built to avoid.
 """
 
 import re
-from datetime import date as date_type
 
 import pypdfium2
 
@@ -21,6 +20,15 @@ from extractor.domain.confidence import (
     POSITIONAL_HEURISTIC_PENALTY,
     Fields,
     FieldValue,
+)
+from extractor.domain.dates import calendar_date, time_suffix
+from extractor.domain.identifiers import find_printed_identifier
+from extractor.domain.labels import (
+    ALL_LABELS,
+    AMOUNT_LABELS,
+    DATE_LABEL,
+    MERCHANT_LABELS,
+    NIT_LABEL,
 )
 from extractor.domain.source import Source
 
@@ -31,42 +39,11 @@ MAX_PAGES = 5
 _AMOUNT = r"(-?\s*[\d][\d.,]*)"
 _MONEY_PREFIX = r"\s*[:.]?\s*(?:COP|\$)?\s*(?:COP|\$)?\s*"
 
-#: Label alternatives per contract field, most specific first. ``TOTAL`` is
-#: last so that ``TOTAL A PAGAR`` wins when both appear; word boundaries keep
-#: it from matching inside ``SUBTOTAL``.
-_AMOUNT_LABELS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (
-        "subtotalCentavos",
-        (r"\bSUBTOTAL\b", r"\bSUB\s*-?\s*TOTAL\b", r"\bVALOR\s+BRUTO\b", r"\bBASE\s+GRAVABLE\b"),
-    ),
-    (
-        "totalCentavos",
-        (r"\bTOTAL\s+A\s+PAGAR\b", r"\bVALOR\s+TOTAL\b", r"\bTOTAL\s+FACTURA\b", r"\bTOTAL\b"),
-    ),
-    ("propinaCentavos", (r"\bPROPINA\b", r"\bSERVICIO\s+VOLUNTARIO\b")),
-    (
-        "impuestoConsumoCentavos",
-        (r"\bIMPOCONSUMO\b", r"\bIMPUESTO\s+AL\s+CONSUMO\b", r"\bINC\b"),
-    ),
-)
-
-_MERCHANT_LABELS = (
-    r"\bRAZ[OÓ]N\s+SOCIAL\b",
-    r"\bNOMBRE\s+O\s+RAZ[OÓ]N\s+SOCIAL\b",
-    r"\bNOMBRE\s+COMERCIAL\b",
-)
-
-_NIT = re.compile(r"\bNIT\b\s*[:.]?\s*(\d[\d.\s]{5,}(?:\s*-\s*\d)?)", re.IGNORECASE)
+_NIT = re.compile(NIT_LABEL + r"\s*[:.]?\s*(\d[\d.\s]{5,}(?:\s*-\s*\d)?)", re.IGNORECASE)
 _IVA_LINE = re.compile(
     rf"\bIVA\b[^\d%]*(\d{{1,2}}(?:[.,]\d+)?)\s*%[^\d\-]*{_AMOUNT}", re.IGNORECASE
 )
-_ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
-_LOCAL_DATE = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
-_TIME = re.compile(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b")
-_DATE_LABEL = re.compile(r"\bFECHA\b", re.IGNORECASE)
-#: The DIAN defines the CUFE as SHA-384 (96 hex characters); its own published
-#: example shows 64. Both are recognised, matching ``packages/domain``.
-_PRINTED_CUFE = re.compile(r"\b([0-9a-f]{96}|[0-9a-f]{64})\b", re.IGNORECASE)
+_DATE_LABEL_RE = re.compile(DATE_LABEL, re.IGNORECASE)
 _LETTERS = re.compile(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]")
 
 
@@ -102,7 +79,7 @@ def extract_from_pdf_text(text: str) -> Fields:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     fields: Fields = {}
 
-    for name, labels in _AMOUNT_LABELS:
+    for name, labels in AMOUNT_LABELS:
         _put_labelled_amount(fields, lines, name=name, labels=labels)
     _put_iva(fields, lines)
     _put_nit(fields, lines)
@@ -174,53 +151,27 @@ def _put_date(fields: Fields, lines: list[str]) -> None:
     rather than coerced, so a ``13/13/2026`` typo never becomes a date.
     """
     for line in lines:
-        if not _DATE_LABEL.search(line):
+        if not _DATE_LABEL_RE.search(line):
             continue
-        day = _calendar_date(line)
+        day = calendar_date(line)
         if day is None:
             continue
         fields["fechaHoraCompra"] = FieldValue.reported(
-            f"{day.isoformat()}{_time_suffix(line)}", Source.PDF_TEXT_LAYER
+            f"{day.isoformat()}{time_suffix(line)}", Source.PDF_TEXT_LAYER
         )
         return
-
-
-def _calendar_date(line: str) -> date_type | None:
-    iso = _ISO_DATE.search(line)
-    local = _LOCAL_DATE.search(line)
-    parts = (
-        (int(iso.group(1)), int(iso.group(2)), int(iso.group(3)))
-        if iso
-        else (int(local.group(3)), int(local.group(2)), int(local.group(1)))
-        if local
-        else None
-    )
-    if parts is None:
-        return None
-    try:
-        return date_type(*parts)
-    except ValueError:
-        return None
-
-
-def _time_suffix(line: str) -> str:
-    for match in _TIME.finditer(line):
-        hour, minute, second = int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)
-        if hour < 24 and minute < 60 and second < 60:
-            return f"T{hour:02d}:{minute:02d}:{second:02d}"
-    return ""
 
 
 def _put_printed_cufe(fields: Fields, text: str) -> None:
     """Find a CUFE printed as text, including one wrapped across lines.
 
-    Whitespace is removed before matching because PDF layout breaks a 96
-    character identifier wherever the column ends. The shape itself is
-    distinctive enough that joining the page's characters cannot invent one.
+    The shape itself lives in ``domain/identifiers.py`` because OCR reads the
+    same identifier; one definition of which lengths are legitimate is the
+    point.
     """
-    match = _PRINTED_CUFE.search(re.sub(r"\s+", "", text))
-    if match is not None:
-        fields["cufeImpreso"] = FieldValue.reported(match.group(1), Source.PDF_TEXT_LAYER)
+    printed = find_printed_identifier(text)
+    if printed is not None:
+        fields["cufeImpreso"] = FieldValue.reported(printed, Source.PDF_TEXT_LAYER)
 
 
 def _put_merchant_name(fields: Fields, lines: list[str]) -> None:
@@ -231,7 +182,7 @@ def _put_merchant_name(fields: Fields, lines: list[str]) -> None:
     was recognised: on a page this service did not understand at all, the top
     line is just the first thing printed, not a merchant.
     """
-    for label in _MERCHANT_LABELS:
+    for label in MERCHANT_LABELS:
         pattern = re.compile(label + r"\s*[:.]?\s*(.+)", re.IGNORECASE)
         for line in lines:
             match = pattern.search(line)
@@ -251,8 +202,7 @@ def _put_merchant_name(fields: Fields, lines: list[str]) -> None:
 
 
 def _heading_line(lines: list[str]) -> str | None:
-    known_labels = [label for _, labels in _AMOUNT_LABELS for label in labels]
-    known_labels += [*_MERCHANT_LABELS, r"\bNIT\b", r"\bIVA\b", r"\bFECHA\b"]
+    known_labels = ALL_LABELS
     for line in lines:
         if len(_LETTERS.findall(line)) < 3:
             continue

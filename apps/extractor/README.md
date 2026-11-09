@@ -5,8 +5,8 @@ model**. It is the second implementation behind the domain's
 `InvoiceExtractor` port; the LLM-based one stays the default, and
 `EXTRACTION_ENGINE` chooses between them (feature spec S1).
 
-This slice implements two deterministic sources. Both are exact data rather
-than a reading of the page:
+It implements three deterministic sources, in descending order of how much
+they can be trusted:
 
 1. **The DIAN QR payload.** Per the Anexo Técnico de la Factura Electrónica de
    Venta v1.9 it may carry `NumFac, FecFac, HorFac, NitFac, DocAdq, ValFac,
@@ -16,22 +16,125 @@ than a reading of the page:
 2. **The text layer of a digitally generated PDF.** Real characters, no OCR —
    but their meaning comes from printed labels that differ between issuers, so
    it is trusted less than the QR.
+3. **OCR over the pixels.** A reading, not data: it infers the characters
+   themselves as well as their meaning, so it is always the weakest argument
+   and never overrides either source above.
 
-**There is no OCR in this slice.** A photograph with no usable QR, or a scan
-wrapped in a PDF, produces a successful response whose fields are `null` and
-whose `confianzaCampos` is empty. That is the correct answer here, not a
-failure. The OCR path is a later task.
+A document none of them can read still produces a successful response whose
+fields are `null` and whose `confianzaCampos` is empty. That is a result, not
+a failure.
+
+## OCR
+
+### The engine: ONNX, not paddlepaddle
+
+`rapidocr` on `onnxruntime`, which runs the PaddleOCR models without the
+PaddlePaddle framework. Measured on the same synthetic receipt, two
+consecutive inferences each:
+
+| | PaddleOCR + paddlepaddle | RapidOCR + onnxruntime |
+| --- | --- | --- |
+| 1st inference | 21.7 s / 5196 MB | 1.7 s / 398 MB |
+| 2nd inference | 28.3 s / **6408 MB** | 0.9 s / 502 MB |
+| Installed size | 841 MB | 273 MB |
+
+Memory *grows* between inferences with paddlepaddle
+(PaddlePaddle/PaddleOCR#17955). The models are kept — RapidOCR runs
+PP-OCRv6, newer than the v5 the other path uses — and the framework is what
+was discarded. The models ship **inside the wheel**
+(`site-packages/rapidocr/models/`), and the Dockerfile asserts they are there
+at build time, so nothing is downloaded at run time.
+
+Measured on this service, per document: **1.3 s** for a 760×584 receipt and
+**4.8 s** for a 12 MP phone photo, with a peak of **605 MB inside the
+container**. `MAX_OCR_PIXELS` caps the longest side at 2000 px so that the
+cost of a request is bounded by a constant rather than by whatever resolution
+a phone produces, and `sources/ocr.py` serialises inferences with a lock so
+concurrent requests queue instead of multiplying that peak.
+
+### Amounts come from box geometry, never from a line
+
+This is the single most important rule in the OCR path. Both engines measured
+for this feature merged a quantity into a price on at least one item line of
+the same receipt: RapidOCR returned `18.900` where the truth was a quantity of
+1 and a price of 8.900, paddlepaddle returned `3 11.400`. **A plausible wrong
+amount is this service's worst failure mode — worse than extracting nothing**,
+because nothing downstream can tell a wrong number from a right one.
+
+So each box keeps its text, its position and the engine's score; boxes are
+grouped into rows and read column by column; a label and its value in separate
+boxes are paired by position; and
+`domain/amounts.py::parse_single_amount_token` **refuses** any token holding
+more than one number instead of choosing between them.
+
+### Tilt is corrected in the coordinates, not in the image
+
+Deskewing and binarising the page before OCR were implemented and measured
+against this engine on nine variants of the receipt. Neither helped the engine
+read: its detector is trained on rotated text, and its recogniser works on
+grey levels, so replacing them with two tones destroyed readings that had been
+perfect. The measurement table is in the docstring of
+`src/extractor/preprocessing.py`.
+
+What the tilt *did* break was this service's own row grouping: four degrees
+across the 600 px between a receipt's label column and its figure column moves
+the figure further than a line height, so `SUBTOTAL` ended up level with the
+next row's figure and the service read **wrong** amounts, not missing ones.
+The engine already reports each box as a rotated quadrilateral, so the page's
+tilt is the median tilt of its boxes and the correction is free:
+`domain/geometry.py` takes it out of the coordinates. With it, field
+extraction is 7/7 at every tilt measured.
+
+### A scanned PDF is rendered and read
+
+A PDF whose text layer yields nothing is a scan or a phone photo wrapped in a
+PDF — the most common real document this service sees. Its first pages are
+rendered and handed to OCR. A PDF that *does* have a text layer is never read
+by OCR: exact characters are already available, so an inference would buy a
+worse reading of the same page at over a second per document.
+
+## Colombian tax rules
+
+Each rule has its own unit test (feature spec S6):
+
+- **`domain/nit.py` — the NIT check digit**, validated with the DIAN módulo 11
+  algorithm. The weight sequence is the published one and the implementation
+  is checked against NITs whose check digit is public (the DIAN's own
+  `800197268-4`, Ecopetrol `899999068-1`, Bancolombia `890903938-8`, Banco de
+  Occidente `890300279-4`), so a transcription slip in the weights fails a
+  test instead of quietly rejecting every real NIT. Three outcomes, not two: a
+  check digit that *matches* is the strongest evidence a reading was correct;
+  one that *contradicts* means a digit was misread, so a reading source drops
+  the value rather than publishing it with a low confidence; one that is
+  *absent* is unverifiable, which is a different answer again, and keeps the
+  value with a penalty.
+- **`domain/identifiers.py` — CUFE/CUDE**, hexadecimal, 64 **or** 96
+  characters. The DIAN annex defines SHA-384 (96) while its own published
+  example shows 64, so both are recognised, matching
+  `packages/domain/src/tax-rules/qr-dian.ts`.
+- **`domain/iva.py` — IVA rates 19 / 5 / 0.** A computed ratio is only
+  presented as a rate when it lands on a legal one; a *printed* rate that is
+  not legal in Colombia is refused rather than snapped onto one, because on a
+  reading it is a misread and not a declaration.
+- **`domain/confidence.py::monetary_balance` — `subtotal + taxes + tip =
+  total`.** Three answers: it holds, it does not, or there is nothing to check
+  — and "nothing to check" must not be reported as verified.
 
 ## Why Python, and why a separate service
 
 Recorded in `odd/tasks/extractor-determinista.md` (spec S2), in short:
 
-- **Python**, because PaddleOCR PP-OCRv5 has a Latin-alphabet model and leads
-  the traditional engines on receipt benchmarks, while `tesseract.js` — the
-  only reasonable Node route — trails them.
-- **A separate service**, because of memory isolation: PP-OCR 3.x has been
-  reported consuming tens of gigabytes of RSS on CPU. Inside the Nest process
-  that would take authentication down with the extraction.
+- **Python**, because the PaddleOCR models have a Latin-alphabet recogniser
+  and lead the traditional engines on receipt benchmarks, while
+  `tesseract.js` — the only reasonable Node route — trails them. That argument
+  survived the engine change: what was discarded was the PaddlePaddle
+  framework, not the models, and `onnxruntime` is a Python runtime for the
+  same weights.
+- **A separate service**, because of memory isolation. The reason is now
+  measured rather than quoted from an issue report: one inference of this
+  service peaks around 600 MB inside its container and the memory limit is
+  1.5 GB. Inside the Nest process that budget would be shared with
+  authentication, and an out-of-memory kill would take both down.
 
 ## It holds no state
 
@@ -102,7 +205,13 @@ extracted, and each value is computed from the field's source and from
 cross-checks — see `src/extractor/domain/confidence.py` for the single place
 every factor is defined:
 
-- the QR is worth more than the PDF text layer;
+- the QR is worth more than the PDF text layer, which is worth more than OCR
+  (1.0, 0.75 and 0.45): OCR carries everything the text layer is unsure about,
+  since the meaning comes from the same printed labels, plus a second
+  independent doubt about the characters themselves;
+- an OCR value is additionally multiplied by the engine's own score for that
+  box, which is a separate question from the source's weight — "did I read
+  these characters right" against "does this value belong in this field";
 - a value *derived* rather than reported loses more (the QR reports an IVA
   amount but never its rate);
 - a value mapped onto a narrower contract field loses more (`ValOtroIm`, "other
@@ -125,6 +234,14 @@ thousands). Reading one as the other is off by five orders of magnitude and
 nothing downstream could notice, so `src/extractor/domain/amounts.py` accepts
 only shapes it can explain by an explicit rule and returns "absent" for
 everything else.
+
+## Line items are not extracted
+
+`items` is always `[]` and `medioPago` always `null`, including on the OCR
+path. The geometry needed to read an item table is in place, but which fields
+a line item should carry is spec S10, which is deliberately still open: no
+field enters the contract without evidence it appears in real invoices, a
+concrete consumer, and its own confidence rule.
 
 ## Development
 

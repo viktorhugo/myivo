@@ -20,3 +20,9 @@ class Source(StrEnum):
     #: characters, but their MEANING is inferred from printed labels, which
     #: vary by issuer, so it is worth less than the QR.
     PDF_TEXT_LAYER = "pdf_text_layer"
+
+    #: Characters recognised from the pixels of the page. The weakest source
+    #: this service has, because it infers the CHARACTERS as well as their
+    #: meaning — everything the PDF text layer is unsure about, plus the
+    #: reading itself.
+    OCR = "ocr"

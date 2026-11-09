@@ -5,11 +5,13 @@
 # of truth for the response shape and lives outside this app (see
 # docker-compose.yml, which sets the context accordingly).
 #
-# Nothing is downloaded at run time. This slice has no OCR models, and the
-# rule is stated here because the OCR engine arrives in a later task: a
-# container that fetches weights on first boot reports healthy and then fails
-# the first real invoice, and on a small VPS it may never finish at all
-# (feature spec S7).
+# Nothing is downloaded at run time. The OCR models ship INSIDE the `rapidocr`
+# wheel — `PP-OCRv6_det_small.onnx`, `PP-OCRv6_rec_small.onnx` and the
+# orientation classifier, 32 MB in `site-packages/rapidocr/models/` — and the
+# build below asserts they are there rather than trusting it. A container that
+# fetched weights on first boot would report healthy and then fail the first
+# real invoice, and on a small VPS it might never finish at all (feature
+# spec S7).
 
 FROM python:3.13-slim AS build
 
@@ -26,6 +28,16 @@ COPY apps/extractor/src ./src
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install .
 
+# Fail the BUILD, not the first invoice, if the models are not in the wheel.
+# This is the one assumption the whole "nothing downloads at run time" rule
+# rests on, and a `rapidocr` release could change it without telling anybody.
+RUN /opt/venv/bin/python -c "\
+import pathlib, rapidocr, sys;\
+models = pathlib.Path(rapidocr.__file__).parent / 'models';\
+found = sorted(p.name for p in models.glob('*.onnx'));\
+print('bundled OCR models:', found);\
+sys.exit(0 if len(found) >= 2 else 'rapidocr shipped no bundled models')"
+
 FROM python:3.13-slim AS runtime
 
 # `python:3.13-slim` is Debian-based rather than Alpine on purpose:
@@ -35,6 +47,14 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     EXTRACTOR_CONTRACT_PATH=/app/contracts/extraccion-factura.schema.json
+
+# OpenCV's headless wheel still links libgthread, which `python:3.13-slim`
+# does not carry. Installed explicitly instead of being discovered by an
+# ImportError at run time, and the apt lists are dropped in the same layer so
+# they do not ship.
+RUN apt-get update \
+    && apt-get install --no-install-recommends --yes libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
 
 # A dedicated unprivileged user: this process parses files uploaded by any
 # user of the application, so a flaw in a PDF parser must not come with root
@@ -50,7 +70,9 @@ COPY contracts/extraccion-factura.schema.json ./contracts/extraccion-factura.sch
 USER extractor
 EXPOSE 8000
 
-# One worker. The service is CPU-bound while parsing and holds no state, so
-# concurrency is better served by the container's own memory limit plus the
-# caller's timeout than by processes competing for the same small VPS.
+# One worker, and it matters more now than it did before OCR: a second worker
+# would be a second copy of the models and a second inference peak, and the
+# in-process lock in `sources/ocr.py` cannot see across processes. Concurrency
+# is better served by the container's memory limit plus the caller's timeout
+# than by processes competing for the same small VPS.
 CMD ["uvicorn", "extractor.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

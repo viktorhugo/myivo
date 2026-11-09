@@ -54,7 +54,7 @@ Aceptación: el contrato se genera desde el zod del dominio (ya se usa `z.toJSON
 
 ### S6 — Reglas de parseo tributario colombiano, testeadas
 
-El motor determinista necesita reglas propias: NIT con dígito de verificación (módulo 11), CUFE de 96 caracteres hexadecimales, montos en formato colombiano (`$ 1.234.567`), tarifas de IVA 19/5/0, y cuadre `subtotal + IVA + otros = total` para derivar la confianza por campo.
+El motor determinista necesita reglas propias: NIT con dígito de verificación (módulo 11), CUFE/CUDE hexadecimal de 64 o 96 caracteres (ver L4), montos en formato colombiano (`$ 1.234.567`), tarifas de IVA 19/5/0, y cuadre `subtotal + IVA + otros = total` para derivar la confianza por campo.
 
 Aceptación: cada regla tiene test unitario (constitution Principio VIII), y la confianza por campo es un valor CALCULADO, nunca inventado — un campo leído del QR tiene confianza máxima, uno leído por OCR no.
 
@@ -105,7 +105,7 @@ Aceptación: ningún campo entra al contrato sin (a) evidencia de que aparece en
 | T4 | — | inline | hecha | `EXTRACTION_WORKER_ENABLED` + worker por archivo en los tests. Suite estable: 165/165 en tres corridas. Ver L9. |
 | T5 | S5 | inline | hecha | Contrato publicado en `contracts/`, generador y test de desincronización. Ver L11. |
 | T6 | S2, S7 | delegada | en curso | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino capa de texto de PDF + ensamblado desde el payload del QR. |
-| T7 | S6 | delegada | bloqueada | Camino OCR. **El motor cambia: ONNX, no paddlepaddle** (ver L15). Depende de T6 y de liberar disco. |
+| T7 | S6 | delegada | hecha | Camino OCR sobre ONNX. Imagen construida y corrida. Ver L17. |
 | T8 | S1, S7 | inline | pendiente | Adaptador `DeterministicInvoiceExtractor` en Node: timeouts, errores transitorios, e2e. |
 | T9 | S9 | inline | pendiente | Arnés de evaluación de los dos motores. |
 | T10 | S8 | inline | pendiente | Enmienda de la constitución. |
@@ -437,3 +437,39 @@ Campos suyos que amplían la lista de candidatos de S10: `line_items` con `text`
 **Dos decisiones nuestras que quedan validadas por contraste**: su array `warnings` MARCA problemas de integridad ("subtotal que no coincide con la suma de los ítems") en vez de rechazar el documento, misma filosofía que `verificarCuadreMonetario`; y tienen `is_duplicate`, igual que nuestra detección de duplicados.
 
 Detalle operativo anotado para T8: su API tiene un corte de 120 s en el balanceador y lo resuelven con una cabecera `Idempotency-Key`. Nuestro adaptador hablará con un servicio en la red interna sin balanceador, pero la idea de que un reintento no duplique trabajo ya la cubre el `singletonKey` de pg-boss (ver `extraction-queue.service.ts`).
+
+### L17 — T7 cerrada: el camino de OCR, y dos correcciones a lo que yo mismo había escrito (2026-11-08)
+
+Cubre S6. Delegada con el motor ya decidido por la medición de L15. De paso cierra el riesgo abierto de L13: **la imagen se construyó y se corrió**.
+
+Arquitectura: se extendió, no se duplicó. `Source.OCR` con peso base 0.45 (0.75 de la capa de texto × 0.6: el OCR arrastra toda la duda del significado, que viene de las mismas etiquetas impresas, MÁS una duda independiente sobre los caracteres), multiplicado además por el score por caja del motor. Eso es la lección de las dos confianzas de Veryfi (L16) hecha concreta: "¿leí bien estos caracteres?" y "¿este valor va en este campo?" se calculan por separado. Módulos nuevos: `nit.py`, `identifiers.py`, `iva.py`, `labels.py`, `dates.py`, `geometry.py`, `preprocessing.py`, `sources/ocr.py`.
+
+**Corrección 1: el NIT que yo puse en el prompt estaba mal.** Le pedí usar `890.300.279-7` como caso válido. El módulo 11 sobre `890300279` da **4**, no 7. Lo verifiqué con implementación propia escrita desde la definición del algoritmo, contra cuatro NITs publicados: DIAN `800197268-4`, Ecopetrol `899999068-1`, Bancolombia `890903938-8`, Banco de Occidente `890300279-4` — los cuatro coinciden. Después contrasté su implementación contra la mía en 5000 NITs aleatorios: **cero discrepancias**, y la distribución confirma que cubre la rama difícil (el dígito 1 aparece el doble porque resto 1 y resto 10 ambos dan 1 — ahí una implementación ingenua produce un 10 imposible). El escritor usó mi `-7` como caso de RECHAZO, que es mejor test del que pedí.
+
+**Corrección 2: enderezar y binarizar la imagen NO ayudan, pero la inclinación sí había que corregirla.** Midió las dos cosas sobre 9 variantes degradadas: nada le gana a la imagen cruda, y binarizar (adaptativo u Otsu) **destruye** lecturas que eran perfectas — el reconocedor de PP-OCRv6 trabaja sobre niveles de gris y dos tonos tiran el gradiente que lee.
+
+Pero al re-puntuar sobre *campos correctamente extraídos* en vez de *tokens leídos*, apareció algo que la primera tabla no podía mostrar: en una página inclinada el motor leía todas las cifras bien y **la agrupación en filas las pegaba a la etiqueta equivocada** — 4° a lo largo de los 600 px que separan la columna de etiquetas de la de cifras mueve la cifra más que una altura de línea, así que `SUBTOTAL` quedaba a la altura de la cifra de la fila siguiente. Eso producía **montos equivocados, no faltantes**, y habría entrado en silencio.
+
+El arreglo no es de píxeles sino de coordenadas: el motor ya devuelve cada caja como un cuadrilátero rotado, así que la inclinación de la página es la inclinación mediana de sus cajas (verificado: −4.06° en una página a +4°). `geometry.py` de-rota las coordenadas — sin segunda inferencia y sin un solo píxel remuestreado. Campos extraídos después del arreglo: 7/7 en toda inclinación y degradación medida. `preprocess()` quedó en decodificar más un tope de resolución, y las tablas completas están en su docstring para que quien cambie el motor repita la medición en vez de re-derivar la suposición.
+
+**El bug que encontré yo, verificando.** `parse_single_amount_token('-1.234,56')` devolvía **positivo**: su regex de extracción de dígitos no incluía el signo, así que recortaba el `-` antes de que el parser base —que sí sabe leerlo— lo recibiera. Una nota crédito o una línea de descuento se habría convertido en un cargo del mismo monto: monto equivocado con los dígitos correctos, exactamente lo que este servicio existe para evitar. Arreglado con `-?` en el patrón, que solo engancha cuando sigue un dígito, así que el guion de `SUB-TOTAL 45.000` no vuelve negativo ese monto. Cinco tests nuevos, RED observado en tres antes de arreglar.
+
+**Verificaciones propias, además del spot check:** 15 casos adversarios míos sobre la guarda de montos (15/15, incluidos `1 8.900` → None, `19%` → None, `DESCUENTO -2.000` → negativo, `SUB-TOTAL 45.000` → positivo); `amounts.py` confirmado puramente aditivo (44 líneas agregadas, 0 borradas); y el cruce entre lenguajes repetido para el camino de OCR, que no existía la vez anterior: una tirilla inclinada y desvaída da 200, cifras correctas que cuadran (46.700 + 8.873 + 4.670 = 60.243), `validarExtraccion` OK y `verificarCuadreMonetario` con diferencia cero.
+
+**Medición de operación**, por documento: carga de modelos 0.67 s / 61 MB; tirilla 760×584 en 1.33 s / ~600 MB; A4 2480×3508 en 3.66 s / 1068 MB; foto de 12 MP en 3.82 s / 1147 MB; 6000×8000 con el tope de 2000 px en 1085 MB. **Sin crecimiento de memoria entre inferencias** (587 → 587 → 595 → 597 MB): la patología de paddlepaddle de L15 está ausente. El tope de resolución es el único paso de preprocesamiento con ganancia medida (1271 → 1085 MB sin perder ningún campo), y hace que la memoria del contenedor dependa de una constante y no de la resolución que produzca un celular.
+
+`mem_limit` de 512m a **1536m**: el peor pico medido más ~40% de margen, y no más, porque el límite debe seguir matando al contenedor antes que al host — un OOM del extractor es un reintento de la cola, un OOM del host se lleva la API y la autenticación.
+
+**Una inferencia a la vez**, con un `threading.Lock`: FastAPI corre un endpoint síncrono en un pool de hilos, así que sin eso dos peticiones concurrentes intentan dos inferencias de ~1 GB y se matan entre sí. No es un paliativo: onnxruntime ya usa los núcleos dentro de una inferencia, así que dos concurrentes no terminarían antes, solo pedirían el doble de memoria. Hay test que afirma concurrencia observada de exactamente 1.
+
+**La imagen se construyó y se corrió**, que era el riesgo abierto de T6: `podman build` exit 0, 618 MB, con una aserción en tiempo de construcción de que los modelos ONNX vienen dentro del paquete (los 32 MB de `PP-OCRv6_det_small`, `PP-OCRv6_rec_small` y el clasificador) — esa aserción es lo único sobre lo que se apoya la regla de "nada se descarga en caliente". Corrida con las restricciones del compose (`--read-only --tmpfs --memory=1536m --cap-drop ALL --security-opt no-new-privileges`): `/health` 200 tras el 503 inicial, `/extract` con imagen inclinada 200 en 2.07 s con todas las cifras correctas, con PDF con capa de texto y QR 200 en **0.014 s** (los 14 ms son la prueba de que el OCR no corrió), con foto de 12 MP 200 en 4.77 s y pico de 605 MB sin OOM, y con bytes que no son imagen **422**. Disco: 15 GB antes, 11 GB después. Imagen `localhost/cufeo-extractor:t7` dejada para inspección; `podman rmi cufeo-extractor:t7` la libera.
+
+**Tres cambios de comportamiento en caminos existentes**, declarados y no disimulados: (1) un documento `imagen` con bytes indecodificables ahora da **422** en vez de 200 con nulos — es correcto (el adaptador de Node detecta el tipo por bytes mágicos, así que es error del cliente, y permanente significa que la cola deja de reintentar; 422 no está en `ESTADOS_TRANSITORIOS`, verificado), pero cambió dos tests existentes, cuya intención se preservó dándoles un PNG en blanco real; (2) un PDF sin capa de texto ahora se rasteriza y se le pasa OCR en vez de no dar nada — aditivo; (3) el buscador de CUFE impreso encuentra algo más, con un diferencial viejo-contra-nuevo explícito sobre 10 entradas: 8 idénticas, 2 donde el viejo devolvía `None` y el nuevo encuentra el CUFE real, **cero casos donde el viejo encontraba y el nuevo no, y cero donde alguno invente uno**.
+
+Evidencia: `uv run python -m pytest` **131 passed** (60 de T6 + 66 de T7 + 5 míos), ruff y ruff format limpios, mypy estricto limpio en 37 archivos, `uv lock --check` al día, `uv sync --frozen --extra dev` (lo que corre CI) pasa.
+
+`items` sigue en `[]` y `medioPago` en `null`: la geometría para leer una tabla de ítems ya está, pero QUÉ campos lleva un ítem es S10, que está deliberadamente abierta.
+
+Nota al margen: se corrigió el texto de S6, que decía "CUFE de 96 caracteres hexadecimales" y contradecía tanto a `qr-dian.ts` como a esta implementación — L4 ya había establecido que se aceptan 64 y 96.
+
+Riesgo: item 3 (los tres cambios de comportamiento de arriba; el 422 es el único donde algo que antes respondía ahora falla, y solo afecta entradas que el adaptador de Node no debería mandar) e item 5 (cuatro dependencias nuevas con un tope deliberado en `onnxruntime<1.24` —la 1.23.2 es la última con ruedas para macOS x86_64, sin ese tope `uv lock` no resuelve un solo lockfile que sirva en este Mac Intel y en linux/amd64—, un `mem_limit` cambiado, y un Dockerfile que ahora instala `libglib2.0-0`; mitigado por haber construido la imagen, corrido el contenedor bajo las restricciones del compose y ejercitado `/health` y `/extract` incluidas una foto de 12 MP y una entrada inválida).

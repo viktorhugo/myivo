@@ -7,7 +7,7 @@ read as 1.785 and multiplied by nothing. Every rule below is pinned here.
 
 import pytest
 
-from extractor.domain.amounts import parse_amount_to_cents
+from extractor.domain.amounts import parse_amount_to_cents, parse_single_amount_token
 
 
 @pytest.mark.parametrize(
@@ -66,3 +66,34 @@ def test_returns_none_when_the_shape_is_not_understood(raw: str) -> None:
 
 def test_rejects_none_and_non_string_input() -> None:
     assert parse_amount_to_cents(None) is None
+
+
+class TestSignOnASingleAmountToken:
+    """A credit note and a discount line print a minus, and losing it turns a
+    refund into a charge of the same magnitude — a wrong amount with the right
+    digits, which is this service's worst failure mode.
+
+    The base parser reads the sign correctly; the single-token guard was
+    extracting the digits with a pattern that did not include it, so the sign
+    never reached the parser.
+    """
+
+    def test_reads_a_leading_minus(self) -> None:
+        assert parse_single_amount_token("-1.234,56") == -123456
+
+    def test_reads_a_discount_line_as_negative(self) -> None:
+        assert parse_single_amount_token("DESCUENTO -2.000") == -200000
+
+    def test_a_hyphen_inside_a_label_is_not_a_minus(self) -> None:
+        # `SUB-TOTAL` must not make the amount negative: the hyphen is part of
+        # a word, not attached to the digits.
+        assert parse_single_amount_token("SUB-TOTAL 45.000") == 4500000
+
+    def test_still_refuses_two_numbers_when_one_carries_a_sign(self) -> None:
+        assert parse_single_amount_token("1 -8.900") is None
+
+    def test_agrees_with_the_base_parser_on_the_sign(self) -> None:
+        # The guard must never disagree with the only monetary parser about a
+        # value it accepts; it may only refuse more.
+        for raw in ("-1.234,56", "1.234,56", "-45.000", "45.000", "0,01", "-0,01"):
+            assert parse_single_amount_token(raw) == parse_amount_to_cents(raw), raw

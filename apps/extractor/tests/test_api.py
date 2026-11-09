@@ -76,14 +76,29 @@ def test_accepts_a_document_with_no_qr_payload_at_all(client: TestClient) -> Non
 def test_reports_a_photo_with_nothing_readable_as_a_successful_empty_result(
     client: TestClient,
 ) -> None:
+    import numpy as np
+
+    from tests.receipt_builder import as_png
+
+    blank = as_png(np.full((400, 300), 255, dtype=np.uint8))
     response = client.post(
         "/extract",
-        json={"document": {"contentBase64": encoded(b"\xff\xd8\xff\xe0jpeg"), "type": "imagen"}},
+        json={"document": {"contentBase64": encoded(blank), "type": "imagen"}},
     )
 
     assert response.status_code == 200
     assert response.json()["confianzaCampos"] == {}
     assert response.json()["totalCentavos"] is None
+
+
+def test_rejects_bytes_that_are_not_the_image_they_claim_to_be(client: TestClient) -> None:
+    # Permanent, like the PDF case below: bytes that are not an image will
+    # never become one, so the extraction queue must not retry them.
+    response = client.post(
+        "/extract",
+        json={"document": {"contentBase64": encoded(b"\xff\xd8\xff\xe0jpeg"), "type": "imagen"}},
+    )
+    assert response.status_code == 422
 
 
 def test_rejects_bytes_that_are_not_the_pdf_they_claim_to_be(client: TestClient) -> None:

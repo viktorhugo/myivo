@@ -15,6 +15,7 @@ returns ``None`` — an absent field, which the caller reports as not
 extracted, instead of a plausible wrong number.
 """
 
+import re
 from decimal import Decimal, InvalidOperation
 
 _SEPARATORS = (".", ",")
@@ -22,6 +23,29 @@ _SIGNIFICANT = set("0123456789.,-")
 _CENTS_PER_PESO = Decimal(100)
 _MAX_DECIMAL_DIGITS = 2
 _THOUSANDS_GROUP = 3
+
+#: One run of digits with its separators. Separators are kept at the edges so
+#: that a shape the parser below refuses — ``,50`` — is still handed to it
+#: whole rather than trimmed into something it would accept.
+#:
+#: The optional leading ``-`` is load-bearing: without it the sign of a credit
+#: note or a discount line was trimmed off before the parser ever saw it, so
+#: ``-1.234,56`` came back POSITIVE — a wrong amount with the right digits,
+#: which is exactly what this module exists to prevent. It only matches when a
+#: digit follows, so the hyphen of ``SUB-TOTAL 45.000`` is left alone instead
+#: of turning that amount negative.
+_NUMBER_RUN = re.compile(r"-?[\d.,]*\d[\d.,]*")
+
+#: Dropped before counting the numbers in a token, so that ``$ 1.785.000`` and
+#: ``COP 8.900`` count as one number and not as a word plus a number. They are
+#: replaced by a space rather than removed, because removing the space in
+#: ``1 8.900`` is precisely the merge this module exists to prevent.
+_CURRENCY_NOISE = re.compile(r"(?:COP|\$)", re.IGNORECASE)
+
+#: A percent sign means the number is a RATE. A lone ``19%`` box holds exactly
+#: one number, so without this the only thing separating a 19% IVA rate from
+#: 19 pesos would be the caller's good judgement.
+_RATE_MARK = "%"
 
 
 def parse_amount_to_cents(raw: str | None) -> int | None:
@@ -123,3 +147,30 @@ def _to_decimal(integer_part: str, decimal_part: str) -> Decimal | None:
         return Decimal(f"{integer_part}.{decimal_part or '0'}")
     except InvalidOperation:  # pragma: no cover - guarded by the checks above
         return None
+
+
+def parse_single_amount_token(raw: str | None) -> int | None:
+    """Return ``raw`` as cents only when it holds exactly ONE number.
+
+    This is the guard the OCR path needs and the PDF text layer does not. Both
+    OCR engines measured for this feature merged a quantity into a price on at
+    least one item line — RapidOCR produced ``18.900`` where the truth was a
+    quantity of 1 and a price of 8.900, paddlepaddle produced ``3 11.400`` —
+    and a plausible wrong amount is the worst failure mode of this project,
+    worse than extracting nothing at all.
+
+    So a token holding two numbers is REFUSED rather than resolved by picking
+    one of them. Choosing between them would be a guess, and the caller cannot
+    distinguish a guess from a reading once it is a number.
+
+    The shape rules are not reimplemented here: whatever survives the count is
+    handed to :func:`parse_amount_to_cents`, which is the project's only
+    monetary parser.
+    """
+    if not isinstance(raw, str) or _RATE_MARK in raw:
+        return None
+
+    runs = _NUMBER_RUN.findall(_CURRENCY_NOISE.sub(" ", raw))
+    if len(runs) != 1:
+        return None
+    return parse_amount_to_cents(runs[0])

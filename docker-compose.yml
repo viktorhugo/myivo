@@ -116,10 +116,29 @@ services:
     # `mem_limit` y no `deploy.resources.limits`: esto no es un stack de
     # Swarm, y este proyecto despliega con Podman, donde `deploy:` se ignora
     # en silencio — un límite que no se aplica es peor que no tenerlo, porque
-    # se cree puesto. 512 MB cubre FastAPI + PDFium con holgura; el motor OCR
-    # de la tarea siguiente necesitará subirlo, y ese es justamente el aviso
-    # que este límite debe dar (spec S7).
-    mem_limit: 512m
+    # se cree puesto.
+    #
+    # 512 MB alcanzaba para FastAPI + PDFium. Con el motor OCR ya no. Medido
+    # en dos lugares, porque no dan lo mismo:
+    #
+    # - En macOS, por proceso y sobre una sola inferencia (`ru_maxrss`), el
+    #   pico fue 600 MB con una tirilla de 760x584, 1068 MB con una A4 a 300
+    #   ppp y 1085 MB con el tope de resolución que el servicio aplica
+    #   (MAX_OCR_PIXELS=2000). Los modelos en memoria son 61 MB; el resto es
+    #   el tensor de la detección.
+    # - DENTRO de este contenedor, que es lo que de verdad importa, una foto
+    #   de 12 MP (3024x4032) llegó a 605 MB y respondió en 4.8 s sin OOM.
+    #
+    # 1536 MB = el peor pico medido en cualquiera de los dos (1085) más ~40%
+    # de holgura. No más, porque el límite tiene que seguir matando el
+    # contenedor antes que la VPS: un OOM del extractor es un reintento de la
+    # cola, un OOM del host se lleva también la API y la autenticación
+    # (spec S7).
+    #
+    # El pico es por INFERENCIA y no por petición concurrente a propósito:
+    # `sources/ocr.py` serializa las inferencias con un lock, así que varias
+    # peticiones en paralelo esperan en vez de multiplicar este número.
+    mem_limit: 1536m
     # Lista solo DESPUÉS de que el proceso puede atender de verdad: GET
     # /health responde 503 hasta que el contrato publicado está cargado.
     # `python -c` porque la imagen slim no trae curl (mismo motivo que el

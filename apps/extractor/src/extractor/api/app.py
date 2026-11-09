@@ -21,6 +21,8 @@ from extractor.domain.contract import (
     load_contract,
 )
 from extractor.extraction_service import extract_invoice
+from extractor.preprocessing import UnreadableImageError
+from extractor.sources.ocr import load_engine
 from extractor.sources.pdf_text_layer import UnreadableDocumentError
 
 #: Largest document this service will hold in memory. The API already caps
@@ -43,8 +45,14 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     malformed contract must stop the container from ever reporting ready,
     instead of being discovered by a user's invoice (constitution
     Principle VII — fail fast).
+
+    The OCR models are loaded here for the same reason and one more: the
+    healthcheck must report ready only AFTER they are in memory (feature spec
+    S7). A container that answered healthy and then spent its first request
+    loading models would be given work it could not do in time.
     """
     load_contract()
+    load_engine()
     setattr(app.state, _READY, True)
     try:
         yield
@@ -96,6 +104,7 @@ def create_app() -> FastAPI:
 def _register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(InvalidDocumentEncodingError)
     @app.exception_handler(UnreadableDocumentError)
+    @app.exception_handler(UnreadableImageError)
     def unprocessable(_: Request, error: Exception) -> JSONResponse:
         """Client errors: the body was not what it claimed to be.
 

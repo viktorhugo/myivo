@@ -1,5 +1,7 @@
 """End-to-end behaviour of the deterministic extraction, below the HTTP layer."""
 
+from typing import Any
+
 import pytest
 
 from extractor.domain.confidence import (
@@ -43,7 +45,19 @@ def pdf_document(lines: list[str] | None = None) -> Document:
 
 
 def photo_document() -> Document:
-    return Document(content=b"\xff\xd8\xff\xe0 not really a jpeg", type=DocumentType.IMAGE)
+    """A real, readable image with nothing on it.
+
+    A REAL image, since OCR now reads the pixels: bytes that merely start
+    like a JPEG are a client error (422) rather than a photo of nothing,
+    which is a successful empty result.
+    """
+    import numpy as np
+
+    from tests.receipt_builder import as_png
+
+    return Document(
+        content=as_png(np.full((400, 300), 255, dtype=np.uint8)), type=DocumentType.IMAGE
+    )
 
 
 def no_qr() -> QrPayload:
@@ -139,3 +153,85 @@ def test_keeps_full_confidence_when_the_invoice_adds_up() -> None:
 def test_refuses_a_pdf_it_cannot_open() -> None:
     with pytest.raises(UnreadableDocumentError):
         extract_invoice(Document(content=b"not a pdf", type=DocumentType.PDF), no_qr())
+
+
+def image_document(image: Any) -> Document:
+    from tests.receipt_builder import as_png
+
+    return Document(content=as_png(image), type=DocumentType.IMAGE)
+
+
+def test_extracts_a_photographed_receipt_through_ocr() -> None:
+    from tests.receipt_builder import receipt
+
+    result = extract_invoice(image_document(receipt()), QrPayload())
+
+    assert result["totalCentavos"] == 6_024_300
+    assert result["subtotalCentavos"] == 4_670_000
+    assert result["comercioNIT"] == "890300279-4"
+    assert result["ivaPorTarifa"] == [{"tarifa": 19.0, "valorCentavos": 887_300}]
+    load_contract().validate(result)
+
+
+def test_the_qr_payload_still_outranks_what_ocr_read() -> None:
+    # OCR is the weakest source: it infers the characters as well as their
+    # meaning. Where both have an opinion the QR must win, and the reading
+    # must never be able to look as confident.
+    from tests.receipt_builder import receipt
+
+    result = extract_invoice(
+        image_document(receipt()),
+        QrPayload(campos={"ValTolFac": "1785000.00", "NitFac": "900123456"}),
+    )
+
+    assert result["totalCentavos"] == 178_500_000
+    assert result["comercioNIT"] == "900123456"
+    assert result["confianzaCampos"]["comercioNIT"] == QR_CONFIDENCE
+    # The fields only OCR could see survive beside the QR's figures.
+    assert result["propinaCentavos"] == 467_000
+    assert result["confianzaCampos"]["propinaCentavos"] < QR_CONFIDENCE
+
+    # And the cross-check notices that the two sources disagree: this QR's
+    # total does not equal the parts OCR read off the paper, so every
+    # monetary confidence drops together — including the QR's own, because
+    # the service cannot tell which of them is wrong.
+    assert result["confianzaCampos"]["totalCentavos"] == pytest.approx(
+        QR_CONFIDENCE * UNRECONCILED_TOTALS_PENALTY
+    )
+
+
+def test_falls_back_to_ocr_for_a_pdf_with_no_text_layer() -> None:
+    # A scan or a phone photo wrapped in a PDF: marks on the page and nothing
+    # to read as text. Before OCR this produced a response of nothing but
+    # nulls, which is the most common real document this service sees.
+    result = extract_invoice(
+        Document(content=pdf_without_text_layer(), type=DocumentType.PDF), QrPayload()
+    )
+    load_contract().validate(result)
+    # The fixture draws a grey rectangle and no characters, so there is
+    # genuinely nothing to find — the point is that it neither crashes nor
+    # claims anything.
+    assert result["totalCentavos"] is None
+
+
+def test_does_not_run_ocr_on_a_pdf_that_has_a_text_layer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Exact characters are already available, so paying for an inference —
+    # over a second per document — would buy a worse reading of the same page.
+    from extractor import extraction_service
+
+    def refuse(page: Any) -> Any:
+        raise AssertionError("OCR must not run on a PDF with a text layer")
+
+    monkeypatch.setattr(extraction_service, "read_boxes", refuse)
+    result = extract_invoice(pdf_document(PDF_LINES), QrPayload())
+
+    assert result["totalCentavos"] == 178_500_000
+
+
+def test_an_image_that_is_not_an_image_is_a_client_error() -> None:
+    from extractor.preprocessing import UnreadableImageError
+
+    with pytest.raises(UnreadableImageError):
+        extract_invoice(Document(content=b"not an image", type=DocumentType.IMAGE), QrPayload())

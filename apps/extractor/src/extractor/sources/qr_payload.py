@@ -25,17 +25,8 @@ from extractor.domain.confidence import (
     Fields,
     FieldValue,
 )
+from extractor.domain.iva import snap_to_legal_rate
 from extractor.domain.source import Source
-
-#: Legal Colombian IVA rates. The QR reports the IVA amount but never the
-#: rate, so a computed ratio is only presented as a rate when it lands on one
-#: of these.
-LEGAL_IVA_RATES = (19.0, 5.0, 0.0)
-
-#: How far a computed ratio may sit from a legal rate and still be treated as
-#: that rate. Rounding of the reported amounts moves the ratio by fractions
-#: of a point, not by half a point.
-IVA_RATE_TOLERANCE = 0.5
 
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TIME = re.compile(r"^\d{2}:\d{2}:\d{2}(?:[+-]\d{2}:\d{2}|Z)?$")
@@ -157,7 +148,7 @@ def _put_iva(fields: Fields, reported: Mapping[str, str]) -> None:
         return
 
     rate = round(cents / base * 100, 2)
-    legal = _snap_to_legal_rate(rate)
+    legal = snap_to_legal_rate(rate)
     fields["ivaPorTarifa"] = FieldValue.reported(
         [{"tarifa": legal if legal is not None else rate, "valorCentavos": cents}],
         Source.QR_PAYLOAD,
@@ -176,10 +167,3 @@ def _taxable_base(reported: Mapping[str, str], *, iva_cents: int) -> int | None:
         return None
     other = parse_amount_to_cents(reported.get("valotroim")) or 0
     return total - iva_cents - other
-
-
-def _snap_to_legal_rate(rate: float) -> float | None:
-    for legal in LEGAL_IVA_RATES:
-        if abs(rate - legal) <= IVA_RATE_TOLERANCE:
-            return legal
-    return None

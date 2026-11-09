@@ -21,6 +21,19 @@ BASE_CONFIDENCE: Mapping[Source, float] = {
     # Exact characters, but matched to a meaning through printed labels whose
     # wording differs between issuers.
     Source.PDF_TEXT_LAYER: 0.75,
+    # The weakest source, and deliberately well below the text layer. OCR
+    # carries everything the text layer is unsure about — the meaning comes
+    # from the same printed labels — and adds a second, independent doubt on
+    # top: whether the characters themselves were read correctly. One source
+    # of doubt times another is how 0.45 is reached: it is the text layer's
+    # 0.75 discounted by the same 0.6 this module already applies when a
+    # value's association had to be inferred rather than read.
+    #
+    # It also has to stay clear of 0.75 for a structural reason, not only a
+    # moral one: `_merge` resolves field by field and OCR is always the
+    # weakest argument, so a reading must never be able to look as good as
+    # exact data to anything downstream that ranks by confidence.
+    Source.OCR: 0.45,
 }
 
 #: The QR reports IVA as an amount and never as a rate, so the rate is
@@ -37,6 +50,19 @@ SEMANTIC_ASSUMPTION_PENALTY = 0.7
 #: Applied when a merchant name is taken from its POSITION on the page rather
 #: than from a label that names it.
 POSITIONAL_HEURISTIC_PENALTY = 0.6
+
+#: Applied when a label and its value were read as SEPARATE boxes and paired
+#: by position. The label itself was read, so this is much lighter than the
+#: positional heuristic above: only the association is geometric, and on a
+#: receipt the value is reliably the figure to the right of its label.
+BOX_PAIRING_PENALTY = 0.85
+
+#: Applied to a NIT printed without its check digit. Unverifiable, which is
+#: not the same as invalid: a NIT whose printed check digit CONTRADICTS the
+#: módulo 11 computation is refused outright by the reading sources, because
+#: for a reading that contradiction is evidence of a misread digit and a NIT
+#: one digit off belongs to somebody else.
+UNVERIFIABLE_CHECK_DIGIT_PENALTY = 0.7
 
 #: Applied to every monetary field when ``subtotal + taxes + tip`` does not
 #: equal ``total``. One of them is wrong and this service cannot tell which,
@@ -69,17 +95,23 @@ class FieldValue:
 Fields = dict[str, FieldValue]
 
 
-def apply_totals_reconciliation(fields: Fields) -> Fields:
-    """Lower every monetary confidence when the invoice does not add up.
+def monetary_balance(fields: Fields) -> bool | None:
+    """Whether ``subtotal + taxes + tip == total``, or ``None`` if unknowable.
 
-    Only applied when there is actually something to check: a subtotal, a
-    total, and at least one tax or tip component. An invoice that reports
-    only a total cannot contradict itself, and pretending to have verified it
-    would be exactly the invented confidence this module exists to avoid.
+    Three answers and not two, on purpose. ``None`` means the invoice carries
+    nothing to check — no subtotal, no total, or no tax and no tip component —
+    and an invoice that cannot contradict itself must not be reported as
+    verified. That would be exactly the invented confidence this module
+    exists to avoid.
     """
     if not _is_checkable(fields):
-        return fields
-    if _adds_up(fields):
+        return None
+    return _adds_up(fields)
+
+
+def apply_totals_reconciliation(fields: Fields) -> Fields:
+    """Lower every monetary confidence when the invoice does not add up."""
+    if monetary_balance(fields) is not False:
         return fields
 
     adjusted = dict(fields)
