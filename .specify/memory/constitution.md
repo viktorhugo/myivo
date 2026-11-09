@@ -1,28 +1,37 @@
 <!--
 SYNC IMPACT REPORT
 ==================
-Version change: 2.2.1 → 2.3.0
-Bump rationale: MINOR — expansión material de "Flujo de Desarrollo y Puertas de
-Calidad" con tres reglas de proceso nuevas, decididas durante la auditoría integral
-de 2026-11: tamaño de commit (~400 líneas), ninguna tarea se marca [X] sin test, y
-el criterio de qué va en un comentario. Ningún principio I-VIII cambia de contenido
-ni se redefine — es gobernanza de proceso, no una garantía nueva sobre el producto.
+Version change: 2.3.0 → 2.4.0
+Bump rationale: MINOR — regla normativa nueva en el Principio VII: un componente que
+suba el piso de infraestructura MUST ser opcional y quedar detrás de un perfil de
+compose. Ningún principio cambia de contenido ni se redefine una garantía existente;
+se acota a quién le aplica el costo.
 
-Principios modificados: ninguno en sustancia.
+Principios modificados: VII (Privacidad y Soberanía Operativa) — se le agrega la
+regla de componente opcional y la declaración de costo del perfil `deterministic`.
+El tope de "menos de 25 USD/mes" NO se tocó: ahora dice explícitamente que aplica al
+despliegue base.
 
-Secciones añadidas: tres bullets nuevos en "Flujo de Desarrollo y Puertas de
-Calidad" (tamaño del commit, [X] sin test prohibido, criterio de comentarios).
+Secciones añadidas: dos bullets en el Principio VII.
 Secciones removidas: ninguna.
 
-Motivación, con evidencia real: specs/AUDITORIA-DOD.md encontró 234 tareas
-marcadas [X] de las cuales 13 no coincidían con el código real (incluidos 2 bugs
-activos), y el review nativo de gentle-ai no pudo procesar NINGÚN commit histórico
-de este repo — ni el más chico, de 388 líneas — por exceder su presupuesto de
-contexto. Las tres reglas nuevas atacan la causa raíz de ambos hallazgos, no el
-síntoma.
+Motivación, con evidencia medida: la feature del extractor determinista
+(odd/tasks/extractor-determinista.md) agregó un servicio que necesita ~1.5 GB de RAM
+— pico observado de 1085 MB con una foto de 12 MP, registrado en L17. La primera
+versión lo ponía en el despliegue base, así que un despliegue con
+EXTRACTION_ENGINE=llm (el default, que nunca llama a ese servicio) habría pagado esa
+RAM por nada. La respuesta correcta no era subir el tope de costo para todos, sino
+hacer opcional lo que es opcional: el servicio quedó detrás del perfil de compose
+`deterministic` (verificado: `compose config --services` lista 4 servicios sin el
+perfil y 5 con él), y la constitución ahora exige ese patrón en vez de dejarlo a
+criterio de cada feature.
 
-Plantillas dependientes: sin impacto — ninguna plantilla de speckit depende del
-tamaño de commit o de la regla de comentarios.
+Alternativa descartada: subir el tope a lo que pida el peor caso. Habría convertido
+un costo opcional en un piso obligatorio, y el Principio VII existe justamente para
+que la instancia la pueda operar una persona en un VPS chico.
+
+Plantillas dependientes: sin impacto — ninguna plantilla de speckit depende del piso
+de infraestructura ni de los perfiles de compose.
 
 TODOs diferidos: ninguno.
 -->
@@ -157,6 +166,14 @@ Los datos son de cada usuario, y viven donde quien opera la instancia decide.
   infraestructura (incluye la cuota de Apple Developer Program amortizada, 99
   USD/año ≈ 8.25 USD/mes), más el consumo de LLM (que escala con el uso total de
   todas las cuentas, no es un costo fijo por cuenta).
+- Un componente que suba ese piso de infraestructura MUST ser opcional y quedar
+  detrás de un perfil de compose, no entrar en el despliegue base. Quien no lo use
+  no lo paga. El tope de arriba aplica al despliegue base; un perfil opcional
+  declara su propio costo, y la decisión de activarlo es de quien opera la
+  instancia, nunca un efecto colateral de actualizar.
+  - Perfil `deterministic` (`apps/extractor`, extracción sin modelo de lenguaje):
+    requiere ~1.5 GB de RAM adicionales, medidos — el pico observado fue 1085 MB
+    con una foto de 12 MP. A cambio, las facturas que resuelve no consumen LLM.
 - Toda acción que cambie cómo alguien accede a su propia cuenta (activar/desactivar
   2FA, agregar/eliminar un passkey, cambiar la contraseña) o que la afecte de forma
   irreversible (todo el ciclo de borrado de cuenta del Principio I: programar,
@@ -246,4 +263,4 @@ verificar el cumplimiento de los ocho principios. La complejidad se justifica o 
 **Guía de runtime**: cuando existan, `README.md` y `docs/quickstart.md` MUST enlazar este
 documento como fuente de autoridad y MUST NOT duplicar sus reglas, para evitar divergencia.
 
-**Version**: 2.3.0 | **Ratified**: 2026-07-25 | **Last Amended**: 2026-11-07
+**Version**: 2.4.0 | **Ratified**: 2026-07-25 | **Last Amended**: 2026-11-09

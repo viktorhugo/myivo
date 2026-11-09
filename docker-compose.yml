@@ -94,6 +94,22 @@ services:
   # LLM, así que este contenedor puede estar caído sin afectar el arranque de
   # `api` y por eso NO aparece en su `depends_on`.
   extractor:
+    # Opcional, y por eso detrás de un perfil: con EXTRACTION_ENGINE=llm (el
+    # default) este contenedor nunca recibe una petición, y levantarlo igual
+    # costaría 1.5 GB de RAM del VPS por un servicio que no se usa. Un
+    # despliegue que no cambie nada sigue necesitando lo mismo que antes.
+    #
+    #   docker compose up -d                            # solo el motor LLM
+    #   docker compose --profile deterministic up -d     # con el extractor
+    #
+    # Si se pone EXTRACTION_ENGINE=deterministic sin levantar este perfil, la
+    # API apunta a un host que no existe: cada extracción falla con error de
+    # conexión, que `esErrorTransitorio` clasifica como transitorio, así que la
+    # cola reintenta con backoff y al agotar los intentos deja la factura en
+    # `fallida`. Degrada de forma visible, no en silencio, pero es un error de
+    # configuración y vale saberlo antes que descubrirlo.
+    profiles:
+      - deterministic
     build:
       # Contexto en la raíz: la imagen tiene que llevarse
       # contracts/extraccion-factura.schema.json, que vive fuera de la app.

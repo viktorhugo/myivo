@@ -540,3 +540,25 @@ El arnés queda sin su modo de comparación entre motores: correr el motor LLM s
 Evidencia: 188/188 en la API (25 suites), typecheck limpio.
 
 Riesgo: none. Agrega un script de medición que solo lee, y redirige la escritura de los tests a un temporal — ningún camino de producción cambia.
+
+### L20 — T10 cerrada: el extractor es opcional, y la constitución no subió su tope (2026-11-09)
+
+Cierra S8, pero NO como estaba planteada. S8 decía "enmendar el Principio VII porque el servicio sube el requisito de RAM por encima de los 2 GB". Antes de escribir la enmienda revisé el `docker-compose.yml` y encontré el problema real: **el servicio `extractor` no tenía perfil**, así que `docker compose up` lo levantaba siempre — incluso en un despliegue con `EXTRACTION_ENGINE=llm`, el default, que nunca le manda una petición. O sea que todos pagaban 1.5 GB de RAM por un servicio que podían no usar nunca.
+
+Subir el tope de costo para todos habría sido enmendar el síntoma. La respuesta correcta es hacer opcional lo que es opcional:
+
+- `extractor` quedó detrás del perfil de compose `deterministic`. Verificado: `compose config --services` lista 4 servicios sin el perfil y 5 con él, y `compose config` valida en los dos modos.
+- `docker compose up -d` → solo el motor LLM, mismo requisito de recursos que antes de esta feature.
+- `docker compose --profile deterministic up -d` → con el extractor.
+
+Queda documentado en el compose el modo de falla de configurarlo mal: si se pone `EXTRACTION_ENGINE=deterministic` sin levantar el perfil, la API apunta a un host que no existe, el error de conexión lo clasifica `esErrorTransitorio` como transitorio, la cola reintenta con backoff y al agotar los intentos la factura queda en `fallida`. Degrada de forma visible y no en silencio, pero es un error de configuración y vale saberlo antes que descubrirlo.
+
+**Constitución a 2.4.0** (MINOR). El tope de "menos de 25 USD/mes" **no se tocó**; ahora dice explícitamente que aplica al despliegue base, y se agregó una regla normativa nueva al Principio VII: un componente que suba el piso de infraestructura MUST ser opcional y quedar detrás de un perfil de compose, declarando su propio costo. El perfil `deterministic` declara los ~1.5 GB con su medición (pico observado 1085 MB con una foto de 12 MP, L17).
+
+La alternativa descartada está escrita en el Sync Impact Report: subir el tope a lo que pida el peor caso habría convertido un costo opcional en un piso obligatorio, y el Principio VII existe justamente para que una persona pueda operar la instancia en un VPS chico.
+
+Considerado y NO agregado a la constitución: una regla sobre que los tests no escriban en el almacenamiento de desarrollo, que es el defecto que encontró T9. Es una lección real, pero el arreglo ya está en el código y una constitución que acumula una regla por cada incidente deja de leerse. Queda en L19.
+
+Evidencia: 188/188 en la API, 86/86 en el dominio, `compose config` válido con y sin el perfil.
+
+Riesgo: item 5 (entorno y despliegue). El cambio REDUCE lo que levanta el despliegue por defecto, así que ninguna instancia existente pierde nada — una que ya estuviera usando el motor determinista sin perfil tendría que agregar `--profile deterministic`, y hoy no existe ninguna porque el motor se registró en el commit anterior.
