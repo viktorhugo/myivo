@@ -562,3 +562,38 @@ Considerado y NO agregado a la constitución: una regla sobre que los tests no e
 Evidencia: 188/188 en la API, 86/86 en el dominio, `compose config` válido con y sin el perfil.
 
 Riesgo: item 5 (entorno y despliegue). El cambio REDUCE lo que levanta el despliegue por defecto, así que ninguna instancia existente pierde nada — una que ya estuviera usando el motor determinista sin perfil tendría que agregar `--profile deterministic`, y hoy no existe ninguna porque el motor se registró en el commit anterior.
+
+### L21 — docTR medido contra RapidOCR: no se cambia, y queda el por qué (2026-12-02)
+
+El usuario pidió analizar `unstract.com/blog/best-opensource-ocr-tools/` y medir el candidato que saliera de ahí.
+
+**Sobre la página.** Encuesta cualitativa escrita por el vendedor (autor Nuno Bispo, última actualización 12-jun-2026). Dice haber "instalado, programado y evaluado 12 herramientas", pero **no publica un solo número** de precisión, latencia o memoria, ni nombra un dataset; lo admite: *"this is not intended as a comprehensive benchmark study"*. Sus únicas cifras son estrellas de GitHub y cantidad de idiomas. Incluye su propio producto propietario (LLMWhisperer) dentro de la tabla comparativa, calificado "Superior" en casi todo y "No Hallucination" mientras marca a todos los modelos abiertos con riesgo "High", sin dato detrás. Sus ejemplos usan `gpu=True` y `.to("cuda")`.
+
+Recomienda **PaddleOCR** como opción clásica por defecto — exactamente lo que habríamos elegido antes de medir, y lo que L15 descartó por crecer a 6.4 GB entre inferencias. La página no menciona memoria en ninguna parte, que es justo la dimensión que decidió nuestra elección. No nos habría salvado: nos habría llevado al error.
+
+**Lo rescatable fue un nombre: docTR**, el único candidato con evidencia independiente de ser más preciso y más rápido (CER 0.197 vs 0.205 de PaddleOCR, 109 ms, en el benchmark SROIE de imagetotable.ai citado en L15), y con ruta ONNX vía **OnnxTR** sin PyTorch, misma estrategia que nos funcionó.
+
+**Medición, mismo protocolo que T7**: las MISMAS 9 variantes degradadas generadas con `tests/receipt_builder.py`, los mismos 14 tokens esperados, tiempo y RSS pico por documento, y tres pasadas sucesivas para detectar crecimiento de memoria.
+
+| Motor | Tokens | Tiempo (mediana) | RSS estable | Carga de modelos | Cajas + confianza |
+|---|---|---|---|---|---|
+| **RapidOCR (el actual)** | **126/126 (100%)** | **1.35 s** | **594 MB** | 0.09 s / 56 MB | sí |
+| docTR `fast_base` + `parseq` | 124/126 (98.4%) | 3.34 s | 1520 MB | 8.7 s | sí |
+| docTR `fast_small` + `crnn_mobilenet_v3_small` | 120/126 (95.2%) | 1.10 s | 1682 MB | 3.9 s | sí |
+| docTR `fast_base` + `crnn_vgg16_bn` (default) | 116/126 (92.1%) | 2.05 s | 1528 MB | 0.65 s | sí |
+
+Se midieron tres configuraciones de docTR y no solo la de fábrica, porque descartar un candidato por su default cuando una opción mejor está a un argumento de distancia no es una medición, es un prejuicio. `parseq` es el reconocedor más fuerte de su zoo.
+
+**RapidOCR gana en los cuatro ejes contra TODAS las configuraciones de docTR**: más preciso que la mejor de ellas, 2.6 a 2.8 veces menos memoria que cualquiera, carga de modelos 7 a 95 veces más rápida, y solo lo supera en velocidad la configuración liviana, que a cambio pierde 6 tokens y usa 2.8 veces más memoria.
+
+Dato que decide por sí solo: **las tres configuraciones de docTR superan o roza el `mem_limit: 1536m` del contenedor.** La liviana, con 1682 MB, haría OOM; `parseq`, con 1520 MB, queda al borde sin margen. Subir ese límite contradice lo que T10 acabó de enmendar en la constitución.
+
+Curiosidad medida y contraintuitiva: la configuración *liviana* de docTR usa MÁS memoria (1682 MB) que las pesadas (1520-1528 MB).
+
+Los tokens que docTR pierde se concentran en las variantes inclinadas y degradadas, donde RapidOCR hace 14/14 — consistente con que el detector de PP-OCR está entrenado sobre texto rotado, que es lo que T7 ya había encontrado.
+
+**Decisión: no se cambia nada.** Dos notas honestas sobre el alcance: 9 tirillas sintéticas en español es un corpus chico, y el benchmark SROIE que favorecía a docTR era sobre recibos en inglés. El resultado vale para nuestros documentos y nuestra restricción de memoria, que es lo que importa. Y la advertencia de L17 sigue en pie: puntuar por tokens esconde el mispairing etiqueta-valor, así que esta medición sirvió para DESCARTAR un motor, no para coronar al actual — al actual lo corona la medición por campos extraídos de T7.
+
+Se evaluaron y descartaron sin medir, con su razón: **Surya** (código GPL-3.0 en versiones viejas, que es copyleft y obligaría a liberar el código de quien lo enlace y distribuya; Surya 2 pasó a Apache 2.0 pero sus pesos quedan bajo una Open RAIL-M modificada, gratis solo bajo 5 M USD — hay que leer el LICENSE real, no un blog); y la familia de **VLM** (DeepSeek-OCR, Dots.OCR, olmOCR, Qwen2.5-VL), que necesitan GPU y a los que la propia página les asigna riesgo de alucinación "High" — descalificante para montos de dinero, que es justamente lo que el motor determinista existe para no alucinar.
+
+Riesgo: none. No se cambió una línea de código; es una medición registrada.
