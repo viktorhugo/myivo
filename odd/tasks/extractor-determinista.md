@@ -614,3 +614,29 @@ El código nunca estuvo mal: los commits existen, la constitución está enmenda
 Regla que me llevo: un reemplazo de texto sobre un documento de seguimiento **tiene que fallar fuerte si no matchea**. La corrección de hoy se hizo con una guarda que aborta y nombra la cadena que no encontró, en vez de escribir el archivo igual. Verificar que una edición entró cuesta un comando; descubrir meses después que la tabla miente cuesta una auditoría.
 
 Estado real al 2026-12-09: T1 a T10 hechas, T11 pendiente y bloqueada por falta de documentos reales que medir (L19: 15 distintos). La rama `extractor-determinista` tiene 77 commits por delante de `main` y nunca se subió.
+
+### L23 — Review por rutas del dominio del extractor: cuatro defectos de dinero y fechas (2026-12-10)
+
+El servicio de extracción nunca había pasado por una revisión independiente: `bdc6c42` (2870 líneas) excedió el presupuesto del review nativo, y `207e49d` (T7, otras ~2000) nunca se evaluó.
+
+**Se descartó partir el commit.** `bdc6c42` está 9 commits atrás y `207e49d` modificó archivos que ese commit creó, así que rebasarlo significaba replayar 9 commits con conflictos probables, en una rama con 77 commits sin respaldo remoto. Mucho riesgo para habilitar una herramienta. En su lugar se revisó el código **tal como está, por rutas**, empezando por `apps/extractor/src/extractor/domain` — las reglas de dinero y de parseo tributario, que es donde un error no se ve.
+
+Los cuatro hallazgos importantes se **reprodujeron ejecutando el código** antes de aceptarlos:
+
+**1. Un CUFE de 96 partido en tres fragmentos volvía TRUNCADO a 64.** `find_printed_identifier` devolvía en el primer largo que validaba, y 64 también es un largo legal: con fragmentos de 32, al segundo ya tenía 64 y los aceptaba. Verificado: devolvía 64 caracteres que no son el CUFE, y pasaban la validación. Un CUFE equivocado es peor que ninguno — no concilia contra la DIAN y nada aguas abajo lo distingue de uno real. El test existente solo fijaba 48+48. Arreglado evaluando la cadena COMPLETA de vecinos hexadecimales, con los prefijos como respaldo.
+
+**2. Un NIT sin guion producía una base de diez dígitos sin dígito de verificación.** `[\d.\s]*` incluía `\s`, así que `900.123.456 7` se leía como base `9001234567` y estado `absent`. Diez dígitos están dentro del rango legal (`MAX_BASE_DIGITS` es 15), así que nada lo atrapaba y **la guarda de módulo 11 nunca se disparaba**. Y el OCR pierde el guion fino seguido — lo medimos en L15/L17, los dos motores pegan tokens. Arreglado sacando `\s` de la clase de la base y aceptando el espacio como separador del dígito de verificación. Verificado que `890.300.279 4` ahora da `valid` y `890.300.279 7` da `invalid`.
+
+**3. El signo detrás del número se perdía: `8.900-` daba POSITIVO.** Es mi arreglo de L17 quedado a medias: puse el menos solo como prefijo, habiendo considerado y descartado el caso contable por "raro". El aviso es más agudo que mi razonamiento: rompe el invariante que el propio archivo afirma, que la guarda nunca discrepe del parser base. Un reembolso convertido en cargo. Arreglado con `-?` también al final.
+
+Y de paso el defecto latente que el review marcó como nit y resultó real: el parser base decidía el signo con `"-" in kept`, sin mirar dónde. Como el filtrado de letras deja el guion de `SUB-TOTAL` pegado al número, `parse_amount_to_cents("SUB-TOTAL 45.000")` daba **-4500000**. Mi primer arreglo —chequear principio y final de la cadena filtrada— llegaba tarde, porque el filtrado ya había destruido la posición. Correcto: decidir el signo sobre el texto ORIGINAL exigiendo que el menos toque un dígito.
+
+**4. El peor para este producto: la fecha caía en el período tributario equivocado.** La notación ISO ganaba sin condición sobre `dd/mm/yyyy`, y **casi toda factura electrónica colombiana imprime el rango de vigencia de su resolución DIAN**. Verificado: una línea con `RESOLUCION DIAN VIGENTE 2026-01-01 A 2027-01-01 FECHA 07/11/2026` devolvía `2026-01-01`. La factura entra al reporte anual del año equivocado, en silencio, en el único informe que este sistema existe para producir. Y una candidata ISO imposible suprimía la fecha local válida que estaba al lado en vez de caer a ella: `FECHA 07/11/2026 RES 2026-99-99` devolvía `None`.
+
+Arreglado juntando TODAS las candidatas de las dos notaciones, descartando las que no son fechas reales sin que eso tape a las demás, y **rechazando cuando queda más de una fecha distinta**. Es el mismo criterio que ya aplica `amounts.py` a un token con dos números: elegir sería adivinar, y quien llama no puede distinguir una adivinanza de una lectura. Una fecha ausente que el usuario completa es estrictamente mejor que una plausible y equivocada.
+
+Los tres nits restantes quedan sin tocar y anotados: `check_digit_status` reporta `invalid` cuando no se puede calcular el dígito (colapsa "no se puede saber" en "probablemente mal"), y la guarda de desincronización de `response.py` solo compara contra `required`, así que un campo opcional nuevo del contrato nunca se emitiría en silencio.
+
+Evidencia: RED observado en los cuatro grupos antes de arreglar (9 tests fallando por la razón correcta), `pytest` **152 passed** (126 de T6/T7 + 26 nuevos), ruff y mypy estricto limpios en 38 archivos, `@cufeo/api` 188/188, `@cufeo/domain` 86/86. Los 17 casos adversarios míos sobre la guarda de montos siguen en 17/17.
+
+Riesgo: item 6 (ningún test habría atrapado estas regresiones — los cuatro defectos vivían en código con tests que pasaban). Los cuatro quedan fijados ahora.

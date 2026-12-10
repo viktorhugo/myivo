@@ -80,3 +80,34 @@ def test_refuses_shapes_that_are_not_a_nit_at_all() -> None:
     assert parse_nit("1234") is None
     assert parse_nit("1" * 16) is None
     assert compute_check_digit("1" * 16) is None
+
+
+class TestCheckDigitSeparatedByASpace:
+    """OCR routinely loses the thin hyphen of ``900.123.456-7``.
+
+    With the space absorbed into the base, the result was a bogus ten-digit
+    NIT with NO check digit, so the módulo 11 guard never fired and a misread
+    number reached `comercioNIT` looking legitimate. A ten-digit base is
+    within the legal range, which is exactly why nothing caught it.
+    """
+
+    def test_reads_the_check_digit_after_a_space(self) -> None:
+        nit = parse_nit("NIT 900.123.456 7")
+        assert nit is not None
+        assert nit.base == "900123456"
+        assert nit.check_digit == 7
+
+    def test_the_space_separated_form_is_validated_like_the_hyphenated_one(self) -> None:
+        # 890300279-4 is the real check digit; -7 must be rejected either way.
+        valido = parse_nit("NIT 890.300.279 4")
+        invalido = parse_nit("NIT 890.300.279 7")
+        assert valido is not None and invalido is not None
+        assert check_digit_status(valido) is CheckDigitStatus.VALID
+        assert check_digit_status(invalido) is CheckDigitStatus.INVALID
+
+    def test_an_ungrouped_number_keeps_its_last_digit_in_the_base(self) -> None:
+        # No separator, so nothing says the last digit is a check digit.
+        nit = parse_nit("NIT 900123456")
+        assert nit is not None
+        assert nit.base == "900123456"
+        assert nit.check_digit is None

@@ -43,3 +43,27 @@ def test_finds_an_identifier_printed_across_several_lines() -> None:
 
 def test_finds_nothing_when_the_page_carries_no_identifier() -> None:
     assert find_printed_identifier("Restaurante La Esquina\nTOTAL 1.785.000") is None
+
+
+def test_joins_a_96_char_identifier_split_into_three_fragments() -> None:
+    """64 is also a legal length, so stopping at the first length that
+    validates truncates a 96-character identifier broken into 32-char
+    fragments — and the truncation passes validation, which is worse than
+    failing: a wrong CUFE cannot be reconciled against the DIAN and nothing
+    downstream can tell it apart from a real one."""
+    cufe = "ab" * 48
+    assert len(cufe) == 96
+    wrapped = f"CUFE {cufe[:32]}\n{cufe[32:64]}\n{cufe[64:]}\nCliente"
+
+    assert find_printed_identifier(wrapped) == cufe
+
+
+def test_still_joins_two_fragments() -> None:
+    cufe = "cd" * 48
+    assert find_printed_identifier(f"CUFE {cufe[:48]}\n{cufe[48:]}\nfin") == cufe
+
+
+def test_a_lone_64_char_identifier_is_not_extended_by_a_neighbour() -> None:
+    # A real 64-char CUFE followed by unrelated hex must come back whole.
+    cufe = "ef" * 32
+    assert find_printed_identifier(f"CUFE {cufe} Cliente") == cufe

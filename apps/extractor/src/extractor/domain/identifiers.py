@@ -46,7 +46,13 @@ def find_printed_identifier(text: str) -> str | None:
     characters that are legal hexadecimal, so the joined blob then has the
     wrong length and a real identifier is lost.
     """
+    # Se evalúa la cadena COMPLETA de vecinos hexadecimales, no el primer
+    # largo que valide: 64 también es un largo legal, así que un identificador
+    # de 96 partido en fragmentos de 32 daba 64 al segundo fragmento, pasaba
+    # la validación y volvía TRUNCADO. Un CUFE equivocado es peor que ninguno
+    # — no concilia contra la DIAN y nada aguas abajo lo distingue de uno real.
     chain: list[str] = []
+    cadenas: list[list[str]] = []
     for raw in text.split():
         token = raw.strip(_TRIM)
         if is_invoice_identifier(token):
@@ -54,11 +60,24 @@ def find_printed_identifier(text: str) -> str | None:
 
         if _HEX_TOKEN.match(token):
             chain.append(token)
-            joined = "".join(chain)
-            if is_invoice_identifier(joined):
-                return joined
         else:
+            if chain:
+                cadenas.append(chain)
             chain = []
+    if chain:
+        cadenas.append(chain)
+
+    for fragmentos in cadenas:
+        completa = "".join(fragmentos)
+        if is_invoice_identifier(completa):
+            return completa
+        # Si la cadena completa no tiene un largo legal, se prueban sus
+        # prefijos: puede haber hexadecimal ajeno pegado detrás.
+        acumulado = ""
+        for fragmento in fragmentos:
+            acumulado += fragmento
+            if is_invoice_identifier(acumulado):
+                return acumulado
 
     collapsed = _COLLAPSED.search(_WHITESPACE.sub("", text))
     return collapsed.group(1) if collapsed is not None else None

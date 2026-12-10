@@ -35,9 +35,16 @@ _MODULUS = 11
 _DIRECT_REMAINDERS = (0, 1)
 
 #: A printed NIT: grouped digits, then optionally the check digit after a
-#: dash. The dash is required for the check digit so that the last digit of
-#: an ungrouped number is never mistaken for one.
-_PRINTED = re.compile(r"(\d[\d.\s]*\d|\d)\s*(?:-\s*(\d))?\s*$")
+#: SEPARATOR. Some separator is required so that the last digit of an
+#: ungrouped number is never mistaken for a check digit.
+#:
+#: El espacio cuenta como separador, y NO forma parte de los dígitos de la
+#: base: con `\s` dentro de la clase de la base, `900.123.456 7` se leía como
+#: la base de diez dígitos `9001234567` SIN dígito de verificación. Diez
+#: dígitos están dentro del rango legal, así que nada lo atrapaba y la guarda
+#: de módulo 11 nunca se disparaba — justo lo que pasa cuando el OCR pierde
+#: el guion fino, que es seguido.
+_PRINTED = re.compile(r"(\d[\d.]*\d|\d)\s*(?:[-\s]\s*(\d))?\s*$")
 
 
 class CheckDigitStatus(StrEnum):

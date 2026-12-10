@@ -97,3 +97,28 @@ class TestSignOnASingleAmountToken:
         # value it accepts; it may only refuse more.
         for raw in ("-1.234,56", "1.234,56", "-45.000", "45.000", "0,01", "-0,01"):
             assert parse_single_amount_token(raw) == parse_amount_to_cents(raw), raw
+
+
+class TestTrailingSign:
+    """Contabilidad imprime el signo detrás del número: ``8.900-``.
+
+    El patrón solo aceptaba el menos como prefijo, así que lo recortaba y la
+    guarda devolvía POSITIVO mientras el parser base devolvía negativo — un
+    reembolso convertido en cargo, y una violación del invariante que este
+    mismo archivo afirma: que la guarda nunca discrepe del parser base.
+    """
+
+    def test_reads_a_trailing_minus(self) -> None:
+        assert parse_single_amount_token("8.900-") == -890000
+
+    def test_agrees_with_the_base_parser_on_a_trailing_sign(self) -> None:
+        for raw in ("8.900-", "45.000-", "-8.900", "0,01-"):
+            assert parse_single_amount_token(raw) == parse_amount_to_cents(raw), raw
+
+    def test_a_range_with_two_amounts_is_still_refused(self) -> None:
+        assert parse_single_amount_token("45.000-46.000") is None
+
+    def test_the_base_parser_does_not_read_a_hyphen_inside_a_word_as_a_sign(self) -> None:
+        # `SUB-TOTAL 45.000`: el guion es parte de una palabra. El parser base
+        # miraba si había un `-` en cualquier parte, sin importar dónde.
+        assert parse_amount_to_cents("SUB-TOTAL 45.000") == 4500000

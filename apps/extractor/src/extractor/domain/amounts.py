@@ -18,6 +18,11 @@ extracted, instead of a plausible wrong number.
 import re
 from decimal import Decimal, InvalidOperation
 
+#: Un menos que toca un dígito: delante de él (``-1.234``) o detrás
+#: (``8.900-``, la forma contable). El guion de una palabra como `SUB-TOTAL`
+#: no toca ningún dígito y por eso no cuenta como signo.
+_SIGNO_PEGADO = re.compile(r"-\s*\d|\d\s*-")
+
 _SEPARATORS = (".", ",")
 _SIGNIFICANT = set("0123456789.,-")
 _CENTS_PER_PESO = Decimal(100)
@@ -34,7 +39,12 @@ _THOUSANDS_GROUP = 3
 #: which is exactly what this module exists to prevent. It only matches when a
 #: digit follows, so the hyphen of ``SUB-TOTAL 45.000`` is left alone instead
 #: of turning that amount negative.
-_NUMBER_RUN = re.compile(r"-?[\d.,]*\d[\d.,]*")
+#: El menos FINAL cuenta igual que el inicial: la contabilidad imprime
+#: ``8.900-``, y con el signo solo como prefijo el patrón lo recortaba, así que
+#: esta guarda devolvía POSITIVO mientras el parser base devolvía negativo — un
+#: reembolso convertido en cargo, y una discrepancia con el parser base que el
+#: propio test de acuerdo de signos afirma que no puede existir.
+_NUMBER_RUN = re.compile(r"-?[\d.,]*\d[\d.,]*-?")
 
 #: Dropped before counting the numbers in a token, so that ``$ 1.785.000`` and
 #: ``COP 8.900`` count as one number and not as a word plus a number. They are
@@ -72,8 +82,13 @@ def _strip_currency_noise(raw: str) -> tuple[str, bool]:
     with digits and separators; a credit note prints its minus in front of
     the symbol as often as behind it.
     """
+    # El signo se decide sobre el texto ORIGINAL, exigiendo que el menos toque
+    # un dígito. Decidirlo después de filtrar las letras llega tarde: el guion
+    # de `SUB-TOTAL 45.000` sobrevive el filtrado y queda pegado al número, así
+    # que ese monto volvía NEGATIVO — contra lo que este módulo promete en su
+    # propio docstring, que es no adivinar nunca.
+    negative = _SIGNO_PEGADO.search(raw) is not None
     kept = "".join(char for char in raw if char in _SIGNIFICANT)
-    negative = "-" in kept
     return kept.replace("-", ""), negative
 
 

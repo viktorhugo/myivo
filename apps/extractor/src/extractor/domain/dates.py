@@ -14,27 +14,38 @@ _TIME = re.compile(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b")
 
 
 def calendar_date(line: str) -> date_type | None:
-    """Read a date from ``line``, or ``None`` when it holds no real one.
+    """Read a date from ``line``, or ``None`` when it holds no single one.
 
     ``dd/mm/yyyy`` is read day first because that is the Colombian notation.
     A date whose parts do not form a real calendar date is dropped rather
     than coerced, so a ``13/13/2026`` typo never becomes a date.
+
+    When the line holds MORE THAN ONE distinct real date, this refuses
+    instead of choosing. Almost every Colombian electronic invoice prints the
+    validity range of its DIAN resolution, and preferring one notation over
+    the other made that range win over the actual purchase date — which lands
+    the invoice in the wrong tax period, invisibly, in the one report this
+    system exists to produce. A missing date the user can fill in is strictly
+    better than a plausible wrong one.
+
+    It is the same rule `amounts.py` applies to a token holding two numbers:
+    picking one would be a guess, and the caller cannot tell a guess from a
+    reading once it is a value.
     """
-    iso = _ISO_DATE.search(line)
-    local = _LOCAL_DATE.search(line)
-    parts = (
-        (int(iso.group(1)), int(iso.group(2)), int(iso.group(3)))
-        if iso
-        else (int(local.group(3)), int(local.group(2)), int(local.group(1)))
-        if local
-        else None
-    )
-    if parts is None:
-        return None
-    try:
-        return date_type(*parts)
-    except ValueError:
-        return None
+    candidatas: list[date_type] = []
+    for anio, mes, dia in (
+        *((int(m.group(1)), int(m.group(2)), int(m.group(3))) for m in _ISO_DATE.finditer(line)),
+        *((int(m.group(3)), int(m.group(2)), int(m.group(1))) for m in _LOCAL_DATE.finditer(line)),
+    ):
+        try:
+            candidatas.append(date_type(anio, mes, dia))
+        except ValueError:
+            # Una candidata imposible se descarta y NO suprime a las demás:
+            # antes un `2026-99-99` al lado de la fecha real perdía las dos.
+            continue
+
+    distintas = set(candidatas)
+    return distintas.pop() if len(distintas) == 1 else None
 
 
 def time_suffix(line: str) -> str:
