@@ -104,11 +104,12 @@ Aceptación: ningún campo entra al contrato sin (a) evidencia de que aparece en
 | T3 | S1 | inline | hecha | Registro de motores + `EXTRACTION_ENGINE` con validación por motor. Ver L8. |
 | T4 | — | inline | hecha | `EXTRACTION_WORKER_ENABLED` + worker por archivo en los tests. Suite estable: 165/165 en tres corridas. Ver L9. |
 | T5 | S5 | inline | hecha | Contrato publicado en `contracts/`, generador y test de desincronización. Ver L11. |
-| T6 | S2, S7 | delegada | en curso | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino capa de texto de PDF + ensamblado desde el payload del QR. |
+| T6 | S2, S7 | delegada | hecha | `apps/extractor`: FastAPI, Dockerfile, compose, CI. Camino capa de texto de PDF + payload del QR. Ver L13, commit `bdc6c42`. |
 | T7 | S6 | delegada | hecha | Camino OCR sobre ONNX. Imagen construida y corrida. Ver L17. |
 | T8 | S1, S7 | inline | hecha | Adaptador en Node + motor `deterministic` registrado. Integración real probada. Ver L18. |
 | T9 | S9 | inline | hecha | Arnés con censo de QR. Primera medición real, y el defecto que la contaminaba. Ver L19. |
-| T10 | S8 | inline | pendiente | Enmienda de la constitución. |
+| T10 | S8 | inline | hecha | Constitución a 2.4.0 y el extractor detrás de un perfil de compose. Ver L20, commit `61f6b5f`. |
+| T11 | S10 | inline | pendiente | Ampliar el contrato con la información que hoy se descarta. Bloqueada: depende de que haya más facturas reales que medir (ver L19). |
 
 Ruta de T6 y T7: ver L12. NO van en paralelo — T7 depende del andamiaje de T6 (mismo `pyproject.toml`, mismo paquete), así que no son unidades independientes y el disparador de paralelismo no aplica.
 
@@ -597,3 +598,19 @@ Los tokens que docTR pierde se concentran en las variantes inclinadas y degradad
 Se evaluaron y descartaron sin medir, con su razón: **Surya** (código GPL-3.0 en versiones viejas, que es copyleft y obligaría a liberar el código de quien lo enlace y distribuya; Surya 2 pasó a Apache 2.0 pero sus pesos quedan bajo una Open RAIL-M modificada, gratis solo bajo 5 M USD — hay que leer el LICENSE real, no un blog); y la familia de **VLM** (DeepSeek-OCR, Dots.OCR, olmOCR, Qwen2.5-VL), que necesitan GPU y a los que la propia página les asigna riesgo de alucinación "High" — descalificante para montos de dinero, que es justamente lo que el motor determinista existe para no alucinar.
 
 Riesgo: none. No se cambió una línea de código; es una medición registrada.
+
+### L22 — El documento se desincronizó del código, y por qué (2026-12-09)
+
+Al revisar el estado para ponerse al día aparecieron tres desvíos entre esta tabla y el repositorio:
+
+- **T6** figuraba "en curso" cuando está hecha desde `bdc6c42` y registrada en L13. Marqué la fila al delegar y nunca la volví a tocar.
+- **T10** figuraba "pendiente" cuando está hecha en `61f6b5f`, registrada en L20, y la constitución está en 2.4.0 verificado en el archivo.
+- **La fila T11 no existía**, aunque S10 sí se agregó y L16 la referencia.
+
+**Causa, que es lo que importa**: las dos últimas vienen del mismo error mío. Actualicé la tabla con un reemplazo de texto sobre la cadena `"| T10 | S8 | inline | pendiente | La enmienda de la constitución. |"`, y el texto real nunca tuvo ese "La". El reemplazo **no matcheó y no hizo nada, sin avisar** — y como en la misma operación agregaba la fila T11, se perdieron las dos. Después reporté el cambio como hecho sin verificar que hubiera entrado.
+
+El código nunca estuvo mal: los commits existen, la constitución está enmendada, las suites pasan. Lo que falló fue el registro, que es justo el defecto que originó todo este trabajo — `specs/AUDITORIA-DOD.md` encontró 234 tareas marcadas y 13 que no coincidían con el código. Reproducir esa misma clase de error mientras se construye la feature que la corrige es la ironía completa.
+
+Regla que me llevo: un reemplazo de texto sobre un documento de seguimiento **tiene que fallar fuerte si no matchea**. La corrección de hoy se hizo con una guarda que aborta y nombra la cadena que no encontró, en vez de escribir el archivo igual. Verificar que una edición entró cuesta un comando; descubrir meses después que la tabla miente cuesta una auditoría.
+
+Estado real al 2026-12-09: T1 a T10 hechas, T11 pendiente y bloqueada por falta de documentos reales que medir (L19: 15 distintos). La rama `extractor-determinista` tiene 77 commits por delante de `main` y nunca se subió.

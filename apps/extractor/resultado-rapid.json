@@ -1,0 +1,86 @@
+{
+ "motor": "RapidOCR (el actual)",
+ "capacidades": {
+  "cajas_por_palabra": true,
+  "confianza_por_palabra": true
+ },
+ "filas": [
+  {
+   "variante": "desvaido",
+   "aciertos": 14,
+   "de": 14,
+   "segundos": 2.6,
+   "rss_pico_MB": 433,
+   "cajas": 28
+  },
+  {
+   "variante": "desvaido_ruido_inclinado",
+   "aciertos": 14,
+   "de": 14,
+   "segundos": 1.35,
+   "rss_pico_MB": 555,
+   "cajas": 25
+  },
+  {
+   "variante": "inclinado_14",
+   "aciertos": 14,
+   "de": 14,
+   "segundos": 1.25,
+   "rss_pico_MB": 555,
+   "cajas": 28
+  },
+  {
+   "variante": "inclinado_4",
+   "aciertos": 14,
+   "de": 14,
+   "segundos": 1.23,
+   "rss_pico_MB": 561,
+   "cajas": 28
+  },
+  {
+   "variante": "las_cuatro",
+   "aciertos": 14,
+   "de": 14,
+   "segundos": 1.04,
+   "rss_pico_MB": 561,
+   "cajas": 25
+  },
+  {
+   "variante": "limpio",
+   "aciertos": 14,
+   "de": 14,
+   "segundos": 1.3,
+   "rss_pico_MB": 561,
+   "cajas": 28
+  },
+  {
+   "variante": "muy_desvaido",
+   "aciertos": 14,
+   "de": 14,
+   "segundos": 1.39,
+   "rss_pico_MB": 594,
+   "cajas": 28
+  },
+  {
+   "variante": "ruido_fuerte",
+   "aciertos": 14,
+   "de": 14,
+   "segundos": 1.38,
+   "rss_pico_MB": 594,
+   "cajas": 28
+  },
+  {
+   "variante": "sombra_y_desvaido",
+   "aciertos": 14,
+   "de": 14,
+   "segundos": 1.45,
+   "rss_pico_MB": 594,
+   "cajas": 28
+  }
+ ],
+ "rss_sucesivos": [
+  594,
+  594,
+  594
+ ]
+}
