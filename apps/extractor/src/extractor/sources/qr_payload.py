@@ -176,7 +176,11 @@ def _put_iva(fields: Fields, reported: Mapping[str, str]) -> None:
 def _taxable_base(reported: Mapping[str, str], *, iva_cents: int) -> int | None:
     """``ValFac`` is the taxable base; fall back to ``ValTolFac`` minus taxes."""
     subtotal = parse_amount_to_cents(reported.get("valfac"))
-    if subtotal is not None:
+    # `> 0` y no `is not None`: un `ValFac` de cero satisfacía la condición y
+    # bloqueaba el respaldo documentado a `ValTolFac` menos impuestos, así que
+    # se perdía la línea de IVA entera. Cero no es una base gravable sobre la
+    # que se pueda calcular una tarifa.
+    if subtotal is not None and subtotal > 0:
         return subtotal
 
     total = parse_amount_to_cents(reported.get("valtolfac"))

@@ -673,3 +673,29 @@ Nota de entorno: una corrida de la suite de la API dio 5 suites sin arrancar y 1
 Queda sin revisar la tercera ruta: `api/` y `preprocessing.py`.
 
 Riesgo: item 6 (ningún test habría atrapado estas regresiones) e item 3 — el camino PDF ahora RECHAZA un NIT con dígito inválido donde antes lo publicaba, que es un cambio de comportamiento deliberado y alineado con lo que ya hacía OCR.
+
+### L25 — Los siete hallazgos restantes de `sources/`, arreglados (2026-12-13)
+
+El usuario objetó, con razón, que L24 dejara siete hallazgos "anotados". Mi criterio de límites de corrección aplica a hallazgos de un escritor delegado, no a defectos propios en código que maneja plata e impuestos — "anotado" es como nace un TODO que nadie toca.
+
+**Confianza calculada sobre la página entera** (`ocr.py`, IVA y CUFE). Se usaba `min(row.score for row in rows)`, el mínimo de TODAS las filas. Una fila ruidosa que no participó del valor aplastaba una lectura nítida: una línea de IVA leída a 0.99 bajaba a 0.2295 por una fila ajena. No es cosmético: la confianza es lo que decide si una factura va a revisión manual, así que aplastarla manda a revisar lo que estaba bien leído. Ahora sale de las filas que APORTARON. Para el CUFE, de las filas cuyo texto aporta un fragmento del identificador encontrado.
+
+**Líneas de IVA duplicadas** (las dos fuentes). El detalle y el resumen imprimen la misma tarifa, `_iva_cents` las sumaba, el cuadre monetario no cerraba y `UNRECONCILED_TOTALS_PENALTY` castigaba TODOS los campos monetarios — un duplicado de presentación degradaba la factura entera. Ahora se deduplica por tarifa en las dos fuentes.
+
+**El título del documento salía como nombre del comercio.** El fallback de encabezado solo descartaba líneas que coincidieran con `ALL_LABELS`, y un título no es una etiqueta: `"FACTURA ELECTRONICA DE VENTA"` se publicaba como `comercioNombre`. Nuevo `DOCUMENT_TITLES` en `domain/labels.py` — en el dominio y no en una de las dos fuentes, porque las dos lo necesitan y dos copias de una regla es exactamente cómo una regla se separa de sí misma, que es la causa de casi todo lo de L24.
+
+**`CUFE` no estaba en `ALL_LABELS`.** Esa era la causa real de que una página cuya primera fila es la etiqueta del CUFE diera `comercioNombre = "CUFE"`: el filtro solo descarta lo que reconoce como etiqueta, y nadie había registrado esa. Agregado `IDENTIFIER_LABEL` (CUFE, CUDE, CUDS) al dominio.
+
+**Medianoche inventada.** `time_suffix(...) or 'T00:00:00'` afirmaba una hora que no está en el papel, y hacía que las dos fuentes reportaran valores distintos del mismo hecho — el camino PDF emite la fecha pelada. Ahora OCR también.
+
+**Un porcentaje ajeno descartaba la línea de IVA.** `_printed_rate` cortaba en la primera celda con `%` y usaba `search`, así que en `DESC 10% IVA 19%` solo veía el 10, que no es una tarifa legal, y perdía la línea entera. Ahora recorre todas las tarifas de la fila con `finditer`, se queda con las legales, y si hay más de una distinta devuelve `None` en vez de elegir.
+
+**Un `ValFac` de cero bloqueaba el respaldo.** `is not None` lo satisfacía, así que no caía a `ValTolFac` menos impuestos y se perdía la línea de IVA. Cero no es una base gravable sobre la que calcular una tarifa.
+
+Evidencia: RED observado en los siete antes de arreglar (12 tests nuevos, 9 fallando por la razón correcta más 3 de control que ya pasaban), `pytest` **174 passed**, ruff y mypy estricto limpios en 40 archivos, `@cufeo/api` 188/188, `@cufeo/domain` 86/86, base de desarrollo intacta.
+
+Dos de mis propios tests estaban mal construidos y los corregí, no el código: pasaba filas armadas a mano a `extract_from_ocr`, que recibe cajas y agrupa él mismo.
+
+Con esto los diez hallazgos de L24 quedan cerrados. Falta la tercera ruta: `api/` y `preprocessing.py`.
+
+Riesgo: item 6 (ningún test habría atrapado estas regresiones) e item 3 — la confianza de los campos de IVA y CUFE ahora puede ser MAYOR que antes para el mismo documento, porque ya no la aplasta una fila ajena. Es la corrección del defecto, no un efecto colateral, pero cambia un valor que el consumidor lee.

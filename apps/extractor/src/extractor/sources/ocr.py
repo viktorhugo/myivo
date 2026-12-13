@@ -45,6 +45,7 @@ from extractor.domain.labels import (
     ALL_LABELS,
     AMOUNT_LABELS,
     DATE_LABEL,
+    DOCUMENT_TITLES,
     IVA_LABEL,
     MERCHANT_LABELS,
     NIT_LABEL,
@@ -230,6 +231,7 @@ def _put_iva(fields: Fields, rows: Sequence[Row]) -> None:
     result would be a guess built on a guess.
     """
     lines: list[dict[str, float | int]] = []
+    aportaron: list[Row] = []
     for row in rows:
         label_cell = next((cell for cell in row.cells if _IVA_LABEL_RE.search(cell.text)), None)
         if label_cell is None:
@@ -242,19 +244,42 @@ def _put_iva(fields: Fields, rows: Sequence[Row]) -> None:
         found = _amount_in_row(row, label_cell)
         if found is None:
             continue
+        # Deduplicado por tarifa: el detalle y el resumen imprimen la misma
+        # línea, y sumarlas hacía que el cuadre monetario nunca cerrara, lo
+        # que castiga la confianza de TODOS los campos monetarios. Un
+        # duplicado de presentación degradaba la factura entera.
+        if any(linea["tarifa"] == rate for linea in lines):
+            continue
         lines.append({"tarifa": rate, "valorCentavos": found[0]})
+        aportaron.append(row)
 
     if lines:
-        fields["ivaPorTarifa"] = _read(lines, score=min(row.score for row in rows))
+        # La confianza sale de las filas que APORTARON, no de toda la página:
+        # con el mínimo global, una fila ruidosa que no participó del valor
+        # aplastaba una lectura nítida. Y la confianza decide si la factura va
+        # a revisión manual, así que aplastarla manda a revisar lo que estaba
+        # bien leído.
+        fields["ivaPorTarifa"] = _read(lines, score=min(row.score for row in aportaron))
 
 
 def _printed_rate(row: Row) -> float | None:
-    for cell in row.cells:
-        match = _PRINTED_RATE.search(cell.text)
-        if match is None:
-            continue
-        return snap_to_legal_rate(float(match.group(1).replace(",", ".")))
-    return None
+    """La tarifa impresa de la línea de IVA.
+
+    Se busca en TODAS las celdas y se devuelve la primera que de verdad trae
+    una tarifa, en vez de cortar en la primera celda que tenga un `%`: un
+    `DESC 10%` antes en la fila descartaba la línea de IVA completa, porque la
+    celda del descuento ganaba y su tarifa no era legal.
+
+    Si hay más de una tarifa distinta en la fila se devuelve `None`: elegir
+    sería adivinar cuál pertenece al IVA.
+    """
+    tarifas = [
+        snap_to_legal_rate(float(match.group(1).replace(",", ".")))
+        for cell in row.cells
+        for match in _PRINTED_RATE.finditer(cell.text)
+    ]
+    legales = {t for t in tarifas if t is not None}
+    return legales.pop() if len(legales) == 1 else None
 
 
 def _put_nit(fields: Fields, rows: Sequence[Row]) -> None:
@@ -318,8 +343,12 @@ def _put_date(fields: Fields, rows: Sequence[Row]) -> None:
         day = calendar_date(row.text)
         if day is None:
             continue
+        # Sin hora impresa se emite la fecha pelada, igual que el camino PDF.
+        # Rellenar con medianoche afirmaba una hora que no está en el papel, y
+        # hacía que las dos fuentes reportaran valores distintos del mismo
+        # hecho.
         fields["fechaHoraCompra"] = _read(
-            f"{day.isoformat()}{time_suffix(row.text) or 'T00:00:00'}", score=row.score
+            f"{day.isoformat()}{time_suffix(row.text)}", score=row.score
         )
         return
 
@@ -329,7 +358,14 @@ def _put_cufe(fields: Fields, rows: Sequence[Row]) -> None:
     printed = find_printed_identifier("\n".join(row.text for row in rows))
     if printed is None:
         return
-    fields["cufeImpreso"] = _read(printed, score=min(row.score for row in rows))
+
+    # Mismo criterio que el IVA: solo las filas cuyo texto aporta un fragmento
+    # del identificador encontrado. El mínimo de toda la página dejaba que una
+    # fila ajena y borrosa bajara un CUFE leído con nitidez.
+    aportaron = [
+        row for row in rows if any(parte and parte in printed for parte in row.text.split())
+    ]
+    fields["cufeImpreso"] = _read(printed, score=min(row.score for row in (aportaron or rows)))
 
 
 def _put_merchant_name(fields: Fields, rows: Sequence[Row]) -> None:
@@ -362,6 +398,8 @@ def _heading_row(rows: Sequence[Row]) -> Row | None:
         if len(_LETTERS.findall(row.text)) < _MIN_NAME_LETTERS:
             continue
         if any(re.search(label, row.text, re.IGNORECASE) for label in ALL_LABELS):
+            continue
+        if DOCUMENT_TITLES.search(row.text):
             continue
         return row
     return None

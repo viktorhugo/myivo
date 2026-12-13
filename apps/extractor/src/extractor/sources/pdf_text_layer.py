@@ -27,6 +27,7 @@ from extractor.domain.labels import (
     ALL_LABELS,
     AMOUNT_LABELS,
     DATE_LABEL,
+    DOCUMENT_TITLES,
     MERCHANT_LABELS,
     NIT_LABEL,
 )
@@ -139,6 +140,12 @@ def _put_iva(fields: Fields, lines: list[str]) -> None:
         if cents is None:
             continue
         rate = float(match.group(1).replace(",", "."))
+        # Deduplicado por tarifa: el detalle y el resumen imprimen la misma
+        # línea. Sumarlas hacía que el cuadre monetario no cerrara, y eso
+        # castiga la confianza de TODOS los campos monetarios — un duplicado
+        # de presentación degradaba la factura entera.
+        if any(linea["tarifa"] == rate for linea in lines_out):
+            continue
         lines_out.append({"tarifa": rate, "valorCentavos": cents})
 
     if lines_out:
@@ -240,6 +247,8 @@ def _heading_line(lines: list[str]) -> str | None:
         if len(_LETTERS.findall(line)) < 3:
             continue
         if any(re.search(label, line, re.IGNORECASE) for label in known_labels):
+            continue
+        if DOCUMENT_TITLES.search(line):
             continue
         return line
     return None

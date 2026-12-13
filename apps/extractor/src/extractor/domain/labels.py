@@ -11,6 +11,8 @@ right magnitude in the wrong field is the failure mode the whole service is
 built to avoid.
 """
 
+import re
+
 #: Label alternatives per contract field, most specific first. ``TOTAL`` is
 #: last so that ``TOTAL A PAGAR`` wins when both appear; the word boundaries
 #: keep it from matching inside ``SUBTOTAL``.
@@ -40,6 +42,24 @@ NIT_LABEL = r"\bNIT\b"
 IVA_LABEL = r"\bIVA\b"
 DATE_LABEL = r"\bFECHA\b"
 
+#: La etiqueta del identificador del documento. No estaba en `ALL_LABELS`
+#: aunque es una etiqueta tan válida como `NIT`, así que una página cuya
+#: primera fila es `CUFE` publicaba `comercioNombre = "CUFE"`: el filtro de
+#: encabezado solo descarta lo que reconoce como etiqueta.
+IDENTIFIER_LABEL = r"\b(?:CUFE|CUDE|CUDS)\b"
+
+#: Títulos de documento, que no son el nombre de nadie. El fallback de
+#: encabezado de las dos fuentes solo descartaba lo que reconocía como
+#: etiqueta, y un título no es una etiqueta: `"FACTURA ELECTRONICA DE VENTA"`
+#: salía publicado como `comercioNombre`. Vive acá y no en una de las dos
+#: fuentes porque las dos lo necesitan, y dos copias de una regla es cómo una
+#: regla se separa de sí misma.
+DOCUMENT_TITLES = re.compile(
+    r"\b(?:factura|tiquete|documento\s+equivalente|nota\s+(?:cr[eé]dito|d[eé]bito)"
+    r"|recibo|comprobante|cuenta\s+de\s+cobro)\b",
+    re.IGNORECASE,
+)
+
 #: Every label above, for deciding whether a line is a label line at all —
 #: which is what keeps a merchant name from being read off a row that is
 #: really a figure's label.
@@ -49,4 +69,5 @@ ALL_LABELS: tuple[str, ...] = (
     NIT_LABEL,
     IVA_LABEL,
     DATE_LABEL,
+    IDENTIFIER_LABEL,
 )
