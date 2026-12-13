@@ -30,6 +30,7 @@ from extractor.domain.labels import (
     MERCHANT_LABELS,
     NIT_LABEL,
 )
+from extractor.domain.nit import CheckDigitStatus, check_digit_status, parse_nit
 from extractor.domain.source import Source
 
 #: Pages read from a PDF. An invoice's figures are on its first pages, and an
@@ -39,7 +40,11 @@ MAX_PAGES = 5
 _AMOUNT = r"(-?\s*[\d][\d.,]*)"
 _MONEY_PREFIX = r"\s*[:.]?\s*(?:COP|\$)?\s*(?:COP|\$)?\s*"
 
-_NIT = re.compile(NIT_LABEL + r"\s*[:.]?\s*(\d[\d.\s]{5,}(?:\s*-\s*\d)?)", re.IGNORECASE)
+_NIT = re.compile(NIT_LABEL + r"\s*[:.]?\s*(\d[\d.]{5,}(?:\s*[-\s]\s*\d)?)", re.IGNORECASE)
+#: Un monto candidato después de la tarifa. Se usa solo para CONTAR cuántos
+#: hay: con más de uno la línea es ambigua y no se lee ninguno.
+_AMOUNT_AFTER_RATE = re.compile(r"\d[\d.,]*\d|\d")
+
 _IVA_LINE = re.compile(
     rf"\bIVA\b[^\d%]*(\d{{1,2}}(?:[.,]\d+)?)\s*%[^\d\-]*{_AMOUNT}", re.IGNORECASE
 )
@@ -116,6 +121,20 @@ def _put_iva(fields: Fields, lines: list[str]) -> None:
         match = _IVA_LINE.search(line)
         if match is None:
             continue
+
+        # Si tras la tarifa hay MÁS de un monto, se rechaza la línea en vez de
+        # quedarse con el primero. Muchas facturas imprimen la base gravable
+        # antes del valor —"Tarifa IVA 19% Base 1.000.000 Valor IVA 190.000"—
+        # y tomar el primero publicaba la BASE como monto de IVA: cinco veces
+        # de más, y de paso el cuadre monetario nunca cerraba, castigando la
+        # confianza de todos los campos.
+        #
+        # Es el mismo criterio que `amounts.py` con un token de dos números y
+        # que `dates.py` con dos fechas: elegir sería adivinar, y quien llama
+        # no puede distinguir una adivinanza de una lectura.
+        if len(_AMOUNT_AFTER_RATE.findall(line[match.end(1) :])) > 1:
+            continue
+
         cents = parse_amount_to_cents(match.group(2).replace(" ", ""))
         if cents is None:
             continue
@@ -137,10 +156,24 @@ def _put_nit(fields: Fields, lines: list[str]) -> None:
         match = _NIT.search(line)
         if match is None:
             continue
-        normalised = re.sub(r"[.\s]", "", match.group(1))
-        if normalised:
-            fields["comercioNIT"] = FieldValue.reported(normalised, Source.PDF_TEXT_LAYER)
-            return
+
+        # Se delega a `domain/nit.py` en vez de recortar puntos y espacios a
+        # mano. El atajo local pegaba el dígito de verificación separado por
+        # espacio a la base —el guion fino lo pierde tanto el OCR como algunos
+        # PDF— y NO validaba módulo 11, así que un dígito inválido se
+        # publicaba sin queja mientras el camino OCR lo rechazaba. Dos
+        # fuentes con dos comportamientos para el mismo hecho es cómo una
+        # regla se separa de sí misma.
+        nit = parse_nit(match.group(1))
+        if nit is None:
+            continue
+
+        status = check_digit_status(nit)
+        if status is CheckDigitStatus.INVALID:
+            continue
+
+        fields["comercioNIT"] = FieldValue.reported(nit.normalised, Source.PDF_TEXT_LAYER)
+        return
 
 
 def _put_date(fields: Fields, lines: list[str]) -> None:

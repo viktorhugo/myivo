@@ -640,3 +640,36 @@ Los tres nits restantes quedan sin tocar y anotados: `check_digit_status` report
 Evidencia: RED observado en los cuatro grupos antes de arreglar (9 tests fallando por la razón correcta), `pytest` **152 passed** (126 de T6/T7 + 26 nuevos), ruff y mypy estricto limpios en 38 archivos, `@cufeo/api` 188/188, `@cufeo/domain` 86/86. Los 17 casos adversarios míos sobre la guarda de montos siguen en 17/17.
 
 Riesgo: item 6 (ningún test habría atrapado estas regresiones — los cuatro defectos vivían en código con tests que pasaban). Los cuatro quedan fijados ahora.
+
+### L24 — Review por rutas de `sources/`: diez hallazgos, tres arreglados (2026-12-13)
+
+Segunda ruta revisada con el mismo método que L23. Diez hallazgos sobre 748 líneas en `ocr.py`, `pdf_text_layer.py` y `qr_payload.py`.
+
+**La observación transversal es el hallazgo real**: los defectos más graves nacen de **regex y atajos locales que duplican reglas ya resueltas en `domain/`** y que con el tiempo se separaron de ellas. No son errores de descuido, son la consecuencia de haber escrito dos veces la misma regla.
+
+Tres arreglados, los tres de **valor equivocado**, reproducidos ejecutando el código:
+
+**1. El IVA publicaba la BASE GRAVABLE como monto.** `_IVA_LINE` tomaba el primer número tras la tarifa, y muchas facturas imprimen la base antes del valor. Verificado: `"Tarifa IVA 19% Base 1.000.000 Valor IVA 190.000"` devolvía `valorCentavos: 100000000` — cinco veces de más, y de paso el cuadre monetario nunca cerraba, castigando la confianza de todos los campos. Arreglado rechazando la línea cuando tras la tarifa hay más de un monto candidato, mismo criterio que `amounts.py` con un token de dos números y `dates.py` con dos fechas.
+
+**2. El camino PDF nunca validaba el NIT.** No pasaba por `parse_nit`: hacía su propio `re.sub(r"[.\s]", "", ...)`, que pegaba el dígito de verificación separado por espacio a la base, y **no validaba módulo 11 en absoluto**. Verificado: `890.300.279 7` —dígito inválido— se publicaba como `8903002797` sin queja, mientras el camino OCR lo rechazaba. Dos fuentes con dos comportamientos para el mismo hecho. Arreglado delegando a `domain/nit.py`, igual que hace OCR.
+
+**3. El QR publicaba basura como NIT con confianza 1.0.** `_IDENTIFICATION` solo verificaba la forma, y acepta letras, puntos y guiones. Verificado: `-----` y `ABCDEF` llegaban a `comercioNIT` desde la fuente MÁS fuerte, así que por `_merge` **sobrescribían un NIT bien leído por otra fuente**. Arreglado exigiendo que parsee como identificación y que su dígito no contradiga: en un QR el emisor reportó ese número a la DIAN, así que si no cuadra el QR está mal leído o mal emitido, y en los dos casos no es un dato.
+
+**Un fixture que estaba mal, y lo corregí en vez de aflojar el código.** Tres archivos de test usaban `NIT: 900.123.456-7`; el dígito real de `900123456` por módulo 11 es **8**. Era un NIT imposible que pasaba solo porque este camino no validaba nada. Es la segunda vez en esta feature que un NIT inventado en un test resulta inválido — la primera fui yo en el prompt de T7 (L17).
+
+**Siete hallazgos NO arreglados**, anotados para no perderlos:
+
+- `ocr.py:248` y `ocr.py:332` — la confianza del IVA y del CUFE se calcula con el mínimo de los scores de TODA la página, no de las filas que produjeron el valor. Una fila ruidosa ajena baja una línea leída a 0.99 hasta 0.2295. Confianza equivocada, no valor equivocado, pero la confianza es lo que decide si una factura va a revisión manual. Los tests usan scores uniformes, por eso no se ve.
+- `pdf_text_layer.py:123` y `ocr.py:245` — filas de IVA repetidas (detalle y resumen) generan líneas duplicadas sin deduplicar por tarifa; `_iva_cents` las suma, el cuadre nunca cierra y se castiga todo.
+- `pdf_text_layer.py:204` — el fallback de encabezado solo descarta líneas que coincidan con `ALL_LABELS`, que no incluye el título del documento: `"FACTURA ELECTRONICA DE VENTA"` sale como `comercioNombre`. En OCR, una página cuya primera fila es la etiqueta del CUFE da `comercioNombre = 'CUFE'`.
+- `ocr.py:322` — `time_suffix(...) or 'T00:00:00'` inventa medianoche cuando no hay hora impresa, mientras el camino PDF emite la fecha pelada. OCR afirma una hora que no está en el papel.
+- `ocr.py:252` — `_printed_rate` retorna en la primera celda con `%`; un porcentaje ajeno antes en la fila (`DESC 10%`) descarta la línea de IVA completa.
+- `qr_payload.py:161` — un `ValFac` de 0 satisface `is not None` y bloquea el fallback documentado a `ValTolFac` menos impuestos, perdiendo la línea de IVA.
+
+Evidencia: RED observado en los tres grupos antes de arreglar (6 tests fallando), `pytest` **162 passed** (10 nuevos), ruff y mypy estricto limpios en 39 archivos, `@cufeo/api` 188/188, `@cufeo/domain` 86/86, base de desarrollo intacta.
+
+Nota de entorno: una corrida de la suite de la API dio 5 suites sin arrancar y 154 tests pasando, por Postgres recién levantado que todavía no aceptaba conexiones. Al reintentar, 188/188. No es código.
+
+Queda sin revisar la tercera ruta: `api/` y `preprocessing.py`.
+
+Riesgo: item 6 (ningún test habría atrapado estas regresiones) e item 3 — el camino PDF ahora RECHAZA un NIT con dígito inválido donde antes lo publicaba, que es un cambio de comportamiento deliberado y alineado con lo que ya hacía OCR.

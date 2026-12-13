@@ -26,6 +26,7 @@ from extractor.domain.confidence import (
     FieldValue,
 )
 from extractor.domain.iva import snap_to_legal_rate
+from extractor.domain.nit import CheckDigitStatus, check_digit_status, parse_nit
 from extractor.domain.source import Source
 
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -106,8 +107,24 @@ def _put_identification(
     fields: Fields, reported: Mapping[str, str], *, key: str, name: str
 ) -> None:
     raw = reported.get(key, "")
-    if _IDENTIFICATION.match(raw):
-        fields[name] = FieldValue.reported(raw, Source.QR_PAYLOAD)
+    if not _IDENTIFICATION.match(raw):
+        return
+
+    # Tiene que parsear como una identificación de verdad, no solo tener la
+    # forma. `_IDENTIFICATION` acepta letras, puntos y guiones, así que
+    # `-----` o `ABCDEF` pasaban y llegaban al campo con confianza 1.0 — y el
+    # QR es la fuente MÁS fuerte, así que por `_merge` eso sobrescribía una
+    # identificación bien leída por otra fuente.
+    #
+    # Se valida con la regla del dominio, la misma que usan los otros dos
+    # caminos. Un dígito de verificación que no cuadra se descarta: en un QR
+    # el emisor reportó ese número a la DIAN, así que si no cuadra el QR está
+    # mal leído o mal emitido, y en los dos casos no es un dato.
+    identificacion = parse_nit(raw)
+    if identificacion is None or check_digit_status(identificacion) is CheckDigitStatus.INVALID:
+        return
+
+    fields[name] = FieldValue.reported(identificacion.normalised, Source.QR_PAYLOAD)
 
 
 def _put_amount(

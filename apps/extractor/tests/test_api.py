@@ -11,7 +11,7 @@ from tests.pdf_builder import pdf_with_text
 
 PDF_LINES = [
     "Restaurante La Esquina S.A.S.",
-    "NIT: 900.123.456-7",
+    "NIT: 900.123.456-8",
     "TOTAL A PAGAR   $ 1.785.000",
 ]
 

@@ -20,7 +20,7 @@ PDF_CONFIDENCE = BASE_CONFIDENCE[Source.PDF_TEXT_LAYER]
 
 PDF_LINES = [
     "Restaurante La Esquina S.A.S.",
-    "NIT: 900.123.456-7",
+    "NIT: 900.123.456-8",
     "Fecha de emision: 07/11/2026",
     "SUBTOTAL        $ 1.500.000",
     "IVA (19%)       $ 285.000",

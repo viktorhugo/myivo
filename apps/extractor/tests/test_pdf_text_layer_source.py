@@ -24,7 +24,7 @@ PDF_CONFIDENCE = BASE_CONFIDENCE[Source.PDF_TEXT_LAYER]
 
 INVOICE_LINES = [
     "Restaurante La Esquina S.A.S.",
-    "NIT: 900.123.456-7",
+    "NIT: 900.123.456-8",
     "Factura electronica de venta FE-1234",
     "Fecha de emision: 07/11/2026  Hora: 10:53:10",
     "SUBTOTAL            $ 1.500.000",
@@ -56,7 +56,10 @@ def test_maps_labelled_figures_onto_contract_fields() -> None:
     fields = extract_from_pdf_text("\n".join(INVOICE_LINES))
 
     assert fields["comercioNombre"].value == "Restaurante La Esquina S.A.S."
-    assert fields["comercioNIT"].value == "900123456-7"
+    # -8 es el dígito de verificación real de 900123456 por módulo 11.
+    # El fixture decía -7, que es un NIT imposible: antes pasaba porque este
+    # camino no validaba nada.
+    assert fields["comercioNIT"].value == "900123456-8"
     assert fields["fechaHoraCompra"].value == "2026-11-07T10:53:10"
     assert fields["subtotalCentavos"].value == 150_000_000
     assert fields["totalCentavos"].value == 178_500_000
