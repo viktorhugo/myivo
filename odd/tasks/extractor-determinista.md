@@ -732,3 +732,22 @@ Evidencia: RED observado en los dos antes de arreglar, `pytest` **179 passed** (
 **Con esto las tres rutas del servicio quedan revisadas**: `domain/` (L23, 4 defectos), `sources/` (L24 y L25, 10 defectos) y `api/` más el orquestador (2 defectos). Dieciséis en total, todos reproducidos ejecutando el código antes de aceptarlos, y todos en código cuyos tests pasaban.
 
 Riesgo: item 5 (entorno y despliegue) — el middleware nuevo rechaza por una cabecera que un cliente controla, y el tope del cuerpo (`MAX_BASE64_CHARACTERS` más 64 KB de margen) tiene que seguir siendo mayor que lo que el adaptador de Node manda de verdad: el base64 del documento más el payload del QR. Hoy la API corta las subidas en 20 MB, el mismo tope, así que hay margen; si alguien sube ese tope en la API sin tocar este, el servicio empieza a responder 413 a documentos legítimos.
+
+### L27 — T050 (specs/001): documentar la extracción determinista en el README (2026-12-13)
+
+Tarea histórica de `specs/001-captura-facturas/tasks.md`, abierta desde antes de que esta feature existiera ("Documentación de despliegue: README con `docker compose up`, costo operativo esperado de `research.md`"). Se cierra ahora porque el README describía un solo motor de extracción y dos variables (`EXTRACTION_PROVIDER` + su API key) cuando el sistema real tiene dos motores, un perfil de compose opcional y tres variables más.
+
+Agregado, verificado contra el código y no de memoria:
+
+- Nueva sección `## Extracción determinista (sin modelo de lenguaje)`, entre "Captura de facturas electrónicas en PDF" y "Registro y cuentas" — mismo lugar temático que el resto del pipeline de captura/extracción.
+- `## Stack`: el bullet de extracción ahora nombra los dos motores y cómo se eligen.
+- `## Requisitos`: Python 3.13 + `uv`, marcado explícitamente como condicional ("solo si se va a correr o modificar `apps/extractor` fuera de Docker").
+- `## Desarrollo local`: la variable `EXTRACTION_PROVIDER` ahora aclara que es solo del motor `llm`.
+- `## Despliegue`: el comando con `--profile deterministic`, y por qué el comando de siempre no cambia si no se activa.
+- `## Costo operativo estimado`: el `+~1.5 GB de RAM` del motor determinista, declarado aparte y no sumado al total — es opcional, constitution Principio VII v2.4.0.
+
+Cada número y cada variable se verificó contra el archivo real (`env.schema.ts`, `docker-compose.yml`, `apps/api/package.json`) antes de escribirse, no se repitió de memoria del resto de esta conversación.
+
+No se tocó `specs/007-despliegue-produccion/quickstart.md` ni los demás `README` de `specs/`: esta tarea es del README raíz, que es el único punto de entrada que alguien nuevo lee primero.
+
+Riesgo: none. Cambio puramente documental, verificado por lectura contra el código fuente, no ejecutable.

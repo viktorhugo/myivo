@@ -9,7 +9,9 @@ Sistema de captura y registro estructurado de facturas físicas y electrónicas 
 - **Dominio**: TypeScript puro sin dependencias de framework (`packages/domain`) — reglas tributarias, cuadre monetario, máquina de estados
 - **Monorepo**: pnpm + Turborepo
 - **Cuentas**: Better Auth (registro con correo/contraseña, verificación de correo vía Resend, sesión por cookie) + Row-Level Security de PostgreSQL como segunda capa de aislamiento entre cuentas, además del `usuarioId` explícito en cada consulta — ver abajo
-- **Extracción**: adaptador `InvoiceExtractor` sobre Claude, OpenAI, Gemini, o cualquier proveedor compatible con la API de OpenAI (Z.ai, Qwen, Kimi, u OpenRouter — agregador con acceso a muchos modelos abiertos con visión, como Qwen3-VL o GLM, bajo una sola cuenta) — ver `specs/001-captura-facturas/research.md` § 10. DeepSeek está preparado en el código pero deshabilitado: su API pública todavía no acepta imágenes.
+- **Extracción**: dos implementaciones del puerto `InvoiceExtractor`, elegidas con `EXTRACTION_ENGINE` — ver § Extracción determinista abajo.
+  - `llm` (default): Claude, OpenAI, Gemini, o cualquier proveedor compatible con la API de OpenAI (Z.ai, Qwen, Kimi, u OpenRouter — agregador con acceso a muchos modelos abiertos con visión, como Qwen3-VL o GLM, bajo una sola cuenta) — ver `specs/001-captura-facturas/research.md` § 10. DeepSeek está preparado en el código pero deshabilitado: su API pública todavía no acepta imágenes.
+  - `deterministic`: `apps/extractor`, servicio Python sin modelo de lenguaje (QR DIAN, capa de texto del PDF, OCR local) — ver `odd/tasks/extractor-determinista.md`.
 - **Despliegue**: Docker Compose + Caddy (TLS automático) — ver § Despliegue abajo. `scripts/backup-db.sh`/`scripts/restore.sh` corren en el VPS mismo (no dentro de un contenedor) y necesitan dos binarios instalados ahí: [`age`](https://age-encryption.org/) (cifrado con llave pública: el servidor cifra pero no puede descifrar) y [`rclone`](https://rclone.org/) (subida al proveedor de almacenamiento externo).
 
 ## Temas visuales
@@ -52,6 +54,18 @@ El PDF de una factura electrónica recibida por correo se sube por el mismo fluj
 
 Ver `specs/005-captura-pdf-facturas/research.md` para el detalle de estas decisiones (por qué `pdf-to-png-converter` sobre otras librerías, y por qué se prefirió no renombrar `Factura.rutaImagenOriginal`).
 
+## Extracción determinista (sin modelo de lenguaje)
+
+Segunda implementación del puerto `InvoiceExtractor`, pensada para resolver sin costo de LLM lo que ya trae el dato exacto: el QR de una factura electrónica (Anexo Técnico de la DIAN) y la capa de texto de un PDF generado digitalmente. Cuando ninguna de las dos alcanza, cae a OCR local (`rapidocr` sobre `onnxruntime`, no PaddlePaddle — medido: este último crece de memoria entre inferencias hasta hacer OOM en un VPS chico).
+
+- **Se elige con `EXTRACTION_ENGINE`** (`llm` por defecto, `deterministic` para activarlo) — nunca con `EXTRACTION_PROVIDER`, que sigue siendo solo del motor `llm`. Agregar un tercer motor en el futuro son tres cambios, cada uno obligado por el compilador: su id en `apps/api/src/config/extraction-engines.ts`, su fábrica en `registro-motores.ts`, y sus requisitos de entorno en `env.schema.ts`.
+- El servicio (`apps/extractor`) es una función pura sin base de datos ni estado propio: recibe el documento y el payload del QR ya decodificado por Node (una sola implementación de lectura de QR en todo el proyecto), y devuelve exactamente un documento del contrato publicado en `contracts/extraccion-factura.schema.json` — generado del zod de `packages/domain` (`pnpm --filter @cufeo/domain contrato:generar`), nunca escrito a mano del lado de Python.
+- **Opcional en el despliegue**, detrás de un perfil de Docker Compose, porque el motor `llm` (el default) nunca le manda una petición: `docker compose up -d` lo deja apagado; `docker compose --profile deterministic up -d` lo levanta. Variables nuevas, todas solo para este motor: `EXTRACTOR_URL` (dónde vive el servicio — en compose, `http://extractor:8000` por la red interna), `EXTRACTION_WORKER_ENABLED` y `EXTRACTION_QUEUE_NAME` (compartidas con el motor `llm`, permiten que un proceso solo encole y otro procese, útil para separar API y extracción en máquinas distintas).
+- **Costo adicional si se activa**: ~1.5 GB de RAM (medido: pico de 1085 MB en el peor caso probado, con 40% de margen — constitution Principio VII v2.4.0, que exige que todo componente que suba el piso de infraestructura sea opcional y declare su propio costo). El motor `llm` no cambia de costo.
+- **Sin medición de precisión propia todavía**: el corpus real de este usuario (`apps/api/scripts/arnes-extraccion.ts`, `pnpm --filter @cufeo/api arnes:qr`) tiene apenas 15 documentos distintos, insuficiente para decidir qué tan bien funciona en producción o para ampliar el contrato con campos que hoy se descartan (número de factura, retenciones, régimen tributario). El arnés mide gratis y en local, sin mandar ninguna factura a un tercero.
+
+Historial completo de decisiones, mediciones y los 16 defectos encontrados y corregidos en tres rondas de revisión: `odd/tasks/extractor-determinista.md`.
+
 ## Registro y cuentas
 
 Registro abierto — cualquier persona crea su propia cuenta (correo + contraseña) y verifica su correo antes de poder usar la app. Cada cuenta ve exclusivamente sus propias facturas, duplicados, validaciones DIAN y reporte anual — acceder al identificador de un registro ajeno (aunque sea por URL directa) responde exactamente igual que uno inexistente.
@@ -71,6 +85,7 @@ Ver `specs/006-multi-usuario/research.md` para el detalle de estas decisiones (p
 - pnpm 10.x (`packageManager` en `package.json`)
 - Docker (para PostgreSQL en desarrollo)
 - Cuenta gratuita en [Resend](https://resend.com) (correo de verificación de cuenta nueva)
+- Python 3.13 + [`uv`](https://docs.astral.sh/uv/) — solo si se va a correr o modificar `apps/extractor` (motor `deterministic`) fuera de Docker
 
 ## Desarrollo local
 
@@ -100,7 +115,7 @@ Variables imprescindibles antes del primer uso real (`apps/api/.env`):
 
 - `BETTER_AUTH_SECRET` / `BETTER_AUTH_URL` / `WEB_ORIGIN` — ver comentarios en `.env.example`
 - `RESEND_API_KEY` / `EMAIL_FROM` — sin esto, nadie recibe el correo de verificación y no puede usar la app
-- `EXTRACTION_PROVIDER` + la API key del proveedor elegido
+- `EXTRACTION_PROVIDER` + la API key del proveedor elegido (motor `llm`, el default — ver § Extracción determinista para usar el otro motor en vez de este)
 
 ## Tests
 
@@ -124,6 +139,8 @@ pnpm lint
 
 `docker compose up -d --build` levanta el sistema completo en un VPS: Postgres (solo accesible desde el propio servidor), la API (`Dockerfile.api`), y Caddy (`Dockerfile.web`) sirviendo la SPA compilada y haciendo proxy de `/api/*` hacia la API con HTTPS automático (Let's Encrypt) y headers de seguridad (HSTS, CSP, nosniff — ver comentarios del `Caddyfile`; si cambia el script inline de `apps/web/index.html`, recalcular su hash con `scripts/csp-hash-script-inline.sh`). La API y Caddy corren como usuarios sin privilegios; el servicio de un solo paso `permisos-volumenes` les entrega los volúmenes antes de arrancar, así que un despliegue existente (volúmenes creados cuando todo corría como root) se actualiza con el mismo `docker compose up -d --build`, sin `chown` manual. Caddy espera a que la API pase su healthcheck (`GET /health` con la base de datos `ok`) antes de arrancar. Las imágenes originales viven en el volumen Docker `invoice_images`, nunca sobrescritas (constitution Principio I). Las migraciones de Prisma se aplican solas al arrancar el contenedor `api` — no hay ningún paso manual de base de datos.
 
+Con `EXTRACTION_ENGINE=deterministic` hace falta el perfil adicional, que agrega un quinto contenedor (§ Extracción determinista arriba): `docker compose --profile deterministic up -d --build`. Con el default `llm`, el comando de siempre (`docker compose up -d --build`) no cambia.
+
 Procedimiento completo, variable por variable, y qué validar en cada paso: [specs/007-despliegue-produccion/quickstart.md](specs/007-despliegue-produccion/quickstart.md).
 
 **Estado actual**: las 8 historias de `specs/007-despliegue-produccion/` implementadas y probadas con Docker real — sistema completo con un comando, sesión detrás de Caddy, backlog sin tumbar el sistema, recuperación de facturas atascadas al arranque, respaldo cifrado externo + restauración, montos sin tope artificial, índices para miles de facturas, y `GET /health` reportando el estado real de la base de datos y del último respaldo. Pendiente de un VPS real para confirmar SC-001 (HTTPS accesible en <15 min) de punta a punta y de conectar credenciales reales de respaldo — ver `specs/007-despliegue-produccion/PENDIENTES.md`.
@@ -136,6 +153,8 @@ Procedimiento completo, variable por variable, y qué validar en cada paso: [spe
 - Sin telemetría de terceros ni servicios adicionales de pago
 
 Total esperado muy por debajo del límite constitucional.
+
+**Si se activa el motor `deterministic`** (§ Extracción determinista): +~1.5 GB de RAM en el VPS, declarado aparte porque sube el piso de infraestructura por encima de lo que cubre un droplet básico de 1-2 GB — constitution Principio VII v2.4.0 exige que ese costo sea opcional y explícito, nunca un efecto colateral de activar el motor. Sin costo de LLM adicional para lo que este motor resuelve solo.
 
 ## App iOS (App Store)
 
