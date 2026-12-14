@@ -33,7 +33,7 @@ US7 (índices de escala) se probó con 5000 facturas sintéticas de prueba — d
 - [ ] Backup de imágenes — lo resuelve US5 de esta misma feature, ya no es un gap aparte.
 - [ ] Sentry / UptimeRobot / GitGuardian — pendiente de que crees esas cuentas.
 - [ ] Prueba de punta a punta de passkeys/2FA en la app real.
-- [ ] **Botón "Reenviar correo" en la pantalla "Verifica tu correo" (Login.tsx), con cooldown de 1 minuto** — encontrado probando el registro real (2026-10-30): hoy esa pantalla no ofrece ninguna forma de reenviar si el correo no llegó (fue a spam, Resend lo rechazó, etc.), solo "Ya verifiqué, ingresar". Ya está lo necesario para armarlo sin librerías nuevas:
-  - Cliente: Better Auth ya expone `authClient.sendVerificationEmail({ email, callbackURL })` — confirmado contra el código fuente instalado (`better-auth/dist/api/routes/email-verification.mjs`), no hay que construir nada desde cero.
-  - Cooldown servidor: agregar `'/send-verification-email': { window: 60, max: 1 }` a `rateLimit.customRules` en `apps/api/src/modules/auth/auth.ts` — mismo patrón ya usado ahí para `/sign-in/email` (línea ~100), sin librería nueva (el rate limiter de Better Auth ya está activo).
-  - UI: botón que llama a `sendVerificationEmail`, se deshabilita 60s tras cada click (mismo tiempo que el cooldown del servidor, para que el botón y el límite real digan lo mismo) — idealmente con una cuenta regresiva visible, no solo deshabilitado a ciegas.
+- [x] **Botón "Reenviar correo" en la pantalla "Verifica tu correo" (Login.tsx), con cooldown de 1 minuto** — hecho (2026-12-14). Encontrado probando el registro real (2026-10-30): esa pantalla no ofrecía ninguna forma de reenviar si el correo no llegaba (spam, rechazo de Resend, etc.), solo "Ya verifiqué, ingresar".
+  - Servidor: `'/send-verification-email': { window: 60, max: 1 }` en `REGLAS_RATE_LIMIT_AUTH` (`apps/api/src/modules/auth/auth.ts`).
+  - Cliente: `authClient.sendVerificationEmail({ email })`, sin `callbackURL` para que el enlace reenviado lleve al mismo lugar que el del registro (`signUp.email` tampoco lo manda).
+  - UI: cuenta regresiva visible en el texto del botón, no deshabilitado a ciegas. La lógica vive en `apps/web/src/pages/login/cooldownReenvio.ts` y un test fija que la espera sea el mismo número que la ventana del servidor — si alguien cambia una sola de las dos, el test falla.

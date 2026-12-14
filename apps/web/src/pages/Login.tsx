@@ -5,6 +5,7 @@ import CampoContraseña from '../theme/CampoContraseña';
 import MarcasEsquina from '../theme/MarcasEsquina';
 import { obtenerIcono } from '../theme/iconos';
 import type { TemaResuelto } from '../theme/useTheme';
+import { etiquetaReenvio, segundosRestantes } from './login/cooldownReenvio';
 
 type Modo = 'iniciar-sesion' | 'crear-cuenta' | 'verifica-tu-correo' | 'verificar-2fa';
 
@@ -54,6 +55,24 @@ export default function Login({ tema }: { tema: TemaResuelto }) {
 
   const [codigo2FA, setCodigo2FA] = useState('');
   const [usarCodigoRespaldo, setUsarCodigoRespaldo] = useState(false);
+
+  // Reenvío del correo de verificación: sin esto, un correo que cayó en spam
+  // deja al usuario sin ninguna salida en esta pantalla.
+  const [ultimoReenvio, setUltimoReenvio] = useState<number | null>(null);
+  const [reenviado, setReenviado] = useState(false);
+  const [ahora, setAhora] = useState(() => Date.now());
+  const restantesReenvio = segundosRestantes(ultimoReenvio, ahora);
+  const esperandoReenvio = restantesReenvio > 0;
+
+  // El reloj solo corre mientras hay espera: al llegar a cero, `esperandoReenvio`
+  // cambia y la limpieza del efecto corta el intervalo.
+  // Cada 250 ms y no cada segundo porque con un tick de 1 s la deriva hace que
+  // la cuenta regresiva se salte números.
+  useEffect(() => {
+    if (!esperandoReenvio) return;
+    const id = window.setInterval(() => setAhora(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [esperandoReenvio]);
 
   // Disparado por auth-client.ts (onTwoFactorRedirect) cuando email/contraseña
   // o passkey son válidos pero la cuenta tiene 2FA activa — sin esto, Better
@@ -106,6 +125,25 @@ export default function Login({ tema }: { tema: TemaResuelto }) {
     if (errorPasskey) {
       setError(mensajeDeErrorApi(errorPasskey, 'No se pudo iniciar sesión con el passkey'));
     }
+  }
+
+  async function manejarReenviarVerificacion() {
+    setEnviando(true);
+    setError(null);
+    setReenviado(false);
+    // Sin `callbackURL` a propósito: `signUp.email` tampoco lo manda, así que
+    // el enlace reenviado lleva exactamente al mismo lugar que el original.
+    const { error: errorReenvio } = await authClient.sendVerificationEmail({ email: correo });
+    if (errorReenvio) {
+      setError(mensajeDeErrorApi(errorReenvio, 'No se pudo reenviar el correo'));
+    } else {
+      // La espera arranca solo si el servidor aceptó el envío: si falló, no
+      // tiene sentido bloquear el único botón que puede destrabar al usuario.
+      setUltimoReenvio(Date.now());
+      setAhora(Date.now());
+      setReenviado(true);
+    }
+    setEnviando(false);
   }
 
   async function manejarVerificar2FA(event: FormEvent) {
@@ -200,8 +238,39 @@ export default function Login({ tema }: { tema: TemaResuelto }) {
                 Te enviamos un enlace a <strong>{correo}</strong>. Ábrelo para activar tu cuenta — después podrás
                 iniciar sesión desde aquí.
               </p>
-              <button type="button" className="btn-primary" style={{ padding: 10 }} onClick={() => setModo('iniciar-sesion')}>
+              {error && <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--color-estado-fallida-fg)' }}>{error}</p>}
+              {reenviado && !error && (
+                <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--color-text-label)', textWrap: 'pretty' }}>
+                  Listo, te lo enviamos de nuevo. Revisá también la carpeta de spam.
+                </p>
+              )}
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ padding: 10 }}
+                onClick={() => {
+                  setError(null);
+                  setReenviado(false);
+                  setModo('iniciar-sesion');
+                }}
+              >
                 Ya verifiqué, ingresar
+              </button>
+              <button
+                type="button"
+                onClick={manejarReenviarVerificacion}
+                disabled={enviando || esperandoReenvio}
+                // El texto lleva la cuenta regresiva: un botón gris sin
+                // explicación se lee como un botón roto, no como una espera.
+                style={{
+                  ...estiloBotonProveedor,
+                  cursor: enviando || esperandoReenvio ? 'default' : 'pointer',
+                  // El borde y el texto propios del botón no cambian solos al
+                  // deshabilitarse (los estilos son inline, no de `.btn-*`).
+                  opacity: enviando || esperandoReenvio ? 0.55 : 1,
+                }}
+              >
+                {enviando ? 'Reenviando…' : etiquetaReenvio(restantesReenvio)}
               </button>
             </>
           ) : (
