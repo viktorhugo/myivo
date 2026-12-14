@@ -6,7 +6,8 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from extractor.api.app import MAX_DOCUMENT_BYTES, create_app
+from extractor.api.app import create_app
+from extractor.limits import MAX_DOCUMENT_BYTES
 from tests.pdf_builder import pdf_with_text
 
 PDF_LINES = [

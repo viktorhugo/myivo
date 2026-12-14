@@ -77,20 +77,33 @@ def _from_text_layer(document: Document) -> Fields:
     return extract_from_pdf_text(read_text_layer(document.content))
 
 
+#: El campo que decide si un documento está extraído de forma útil. Sin el
+#: total no hay nada que declarar, por más que se haya leído el nombre del
+#: comercio.
+_FIELD_THAT_MAKES_A_DOCUMENT_USABLE = "totalCentavos"
+
+
 def _from_pixels(document: Document, text_layer: Fields) -> Fields:
     """Read the page with OCR — for an image, or for a PDF that is really one.
 
-    A PDF whose text layer already yielded fields is NOT read again. Exact
+    A PDF whose text layer already carries the total is NOT read again. Exact
     characters are available, so an inference costing over a second per
     document would buy a worse reading of the same page.
 
+    The test is the TOTAL and not "any field at all". With "any field", a PDF
+    carrying a text header over a scanned body — one of the most common real
+    documents, a PDF wrapping a photo but with its title as text — yielded the
+    merchant name and then skipped the page entirely, losing every figure on
+    it. `_merge` already resolves the overlap field by field, with the text
+    layer winning, so the shortcut was not avoiding a conflict: it was
+    discarding data.
+
     A PDF whose text layer yielded nothing is a scan or a phone photo wrapped
-    in a PDF, which is the most common real document this service sees: marks
-    on the page and nothing to read as text. Rendering it is the only way
-    those marks reach a reader at all.
+    in a PDF: marks on the page and nothing to read as text. Rendering it is
+    the only way those marks reach a reader at all.
     """
     if document.type is DocumentType.PDF:
-        if text_layer:
+        if _FIELD_THAT_MAKES_A_DOCUMENT_USABLE in text_layer:
             return {}
         return _merge_pages(render_pdf_pages(document.content))
     return extract_from_ocr(read_boxes(decode_image(document.content)))

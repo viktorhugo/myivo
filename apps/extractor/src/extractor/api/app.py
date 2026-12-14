@@ -7,28 +7,33 @@ service die and restart without ever taking the Node API down with it
 """
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 
-from extractor.api.schemas import ExtractionRequest, InvalidDocumentEncodingError
+from extractor.api.schemas import (
+    DocumentTooLargeError,
+    ExtractionRequest,
+    InvalidDocumentEncodingError,
+)
 from extractor.domain.contract import (
     ContractUnavailableError,
     ContractViolationError,
     load_contract,
 )
 from extractor.extraction_service import extract_invoice
+from extractor.limits import MAX_BASE64_CHARACTERS, MAX_DOCUMENT_BYTES
 from extractor.preprocessing import UnreadableImageError
 from extractor.sources.ocr import load_engine
 from extractor.sources.pdf_text_layer import UnreadableDocumentError
 
-#: Largest document this service will hold in memory. The API already caps
-#: uploads well below this; the limit is here so a request that got past it
-#: cannot turn the container's memory limit into a restart loop.
-MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+#: El cuerpo completo es el base64 más el JSON que lo envuelve. El margen
+#: cubre el payload del QR y las claves, sin volverse una segunda cifra que
+#: alguien tenga que mantener en sincronía con la primera.
+_MAX_BODY_BYTES = MAX_BASE64_CHARACTERS + 64 * 1024
 
 #: Marks the app as able to serve. Set at the end of startup, so the
 #: healthcheck reports ready only after everything a request needs is loaded.
@@ -67,6 +72,27 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
     setattr(app.state, _READY, False)
+
+    @app.middleware("http")
+    async def reject_oversized_bodies(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """Refuse an oversized body before anything reads it.
+
+        Starlette parses the whole JSON body into memory before the handler
+        runs, so a cap checked inside the handler is a cap checked too late:
+        measured, a document three times the limit peaked at 600 MB, and one
+        around 150 MB would kill the container's 1536 MB limit before the
+        handler ever ran. `content-length` is advisory — a client can lie or
+        omit it — which is why the request model checks the base64 length too.
+        """
+        declared = request.headers.get("content-length")
+        if declared is not None and declared.isdigit() and int(declared) > _MAX_BODY_BYTES:
+            return _problem(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                f"the document exceeds {MAX_DOCUMENT_BYTES} bytes",
+            )
+        return await call_next(request)
 
     @app.get("/health")
     def health(request: Request, response: Response) -> dict[str, Any]:
@@ -113,6 +139,11 @@ def _register_error_handlers(app: FastAPI) -> None:
         that will never parse (``esErrorTransitorio``).
         """
         return _problem(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error))
+
+    @app.exception_handler(DocumentTooLargeError)
+    def too_large(_: Request, error: Exception) -> JSONResponse:
+        """Permanent, like the 422s: the same document will never be smaller."""
+        return _problem(status.HTTP_413_CONTENT_TOO_LARGE, str(error))
 
     @app.exception_handler(ContractViolationError)
     @app.exception_handler(ContractUnavailableError)

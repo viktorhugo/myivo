@@ -699,3 +699,36 @@ Dos de mis propios tests estaban mal construidos y los corregí, no el código: 
 Con esto los diez hallazgos de L24 quedan cerrados. Falta la tercera ruta: `api/` y `preprocessing.py`.
 
 Riesgo: item 6 (ningún test habría atrapado estas regresiones) e item 3 — la confianza de los campos de IVA y CUFE ahora puede ser MAYOR que antes para el mismo documento, porque ya no la aplasta una fila ajena. Es la corrección del defecto, no un efecto colateral, pero cambia un valor que el consumidor lee.
+
+### L26 — Tercera ruta revisada: `api/`, `preprocessing.py` y `extraction_service.py` (2026-12-13)
+
+El review delegado se topó con el límite de uso de la herramienta, así que esta ruta la revisé leyendo y probando hipótesis por ejecución — que es lo que venía haciendo igual para verificar cada hallazgo. Dos defectos, los dos reproducidos.
+
+**1. El tope de tamaño se chequeaba DESPUÉS de materializar el documento.** `MAX_DOCUMENT_BYTES` promete en su propio comentario que un documento que se coló por el tope de la API no puede convertir el límite de memoria del contenedor en un ciclo de reinicios. No lo cumplía: `to_document()` decodificaba todo el base64 y recién después se comparaba el largo.
+
+Medido: un documento de 60 MB —el triple del tope— llegaba a **600 MB de pico** antes de responder 413. Con `mem_limit: 1536m`, uno de alrededor de 150 MB mata al contenedor antes de que el chequeo corra. Es exactamente la falla que el tope existe para evitar.
+
+Arreglado en dos capas, porque ninguna alcanza sola:
+
+- Un middleware rechaza por `content-length` **antes de que Starlette lea el cuerpo**. Starlette parsea todo el JSON en memoria antes de que el handler corra, así que un tope dentro del handler es un tope tarde.
+- El modelo de la petición compara el **largo del base64** contra el tope escalado 4/3, sin decodificar, porque `content-length` es declarativo: un cliente puede mentirlo u omitirlo.
+
+El tope pasó a `extractor/limits.py`, su propio módulo: la capa HTTP y el modelo de la petición lo necesitan los dos, y dejarlo en uno obligaba al otro a importarlo de una capa de la que no debería depender — o, peor, a guardar su propia copia, que es el patrón que causó casi todo lo de L24.
+
+Tras el arreglo, lo que el servicio suma por un documento de 60 MB bajó de 320 MB a 100 MB, y lo que queda es el cliente de prueba en el mismo proceso, no el servicio. El test que lo fija discrimina el orden: una cadena demasiado larga **y** con base64 inválido debe dar 413, no 422 — si diera 422 significaría que se decodificó primero.
+
+**2. Un PDF con capa de texto PARCIAL se saltaba el OCR entero.** `_from_pixels` cortaba con `if text_layer: return {}`: cualquier campo que la capa de texto produjera cancelaba la lectura de la página. Un PDF con encabezado en texto sobre un cuerpo escaneado —de los más comunes, un PDF que envuelve una foto pero trae su título como texto— entregaba `comercioNombre` y **perdía todas las cifras**.
+
+Verificado: una capa de texto que solo da el nombre del comercio produce exactamente ese campo y nada más, y el OCR nunca corre.
+
+Lo que más molesta del defecto es que `_merge` ya resolvía el caso bien: la capa de texto gana campo por campo y el OCR rellena el resto. El atajo no estaba evitando un conflicto, estaba tirando datos. El objetivo de no pagar una inferencia cuando la capa de texto ya alcanza es razonable; "algún campo" era la prueba equivocada de "alcanza".
+
+Ahora la prueba es el **total**: sin él no hay nada que declarar, por más que se haya leído el nombre del comercio. Fijado con dos tests que espían si el OCR llegó a correr, que es la decisión misma y no su efecto.
+
+Revisado y sin hallazgos: el registro de los tres manejadores de excepción apilados (verificado que los tres quedan registrados, porque si uno se perdiera su error sería 500 en vez de 422 y la cola lo reintentaría para siempre), el orden del `lifespan` (contrato y modelos antes de marcar listo), `_merge_pages` (la primera página que trae un campo gana, como dice su docstring), y el recorte de resolución de `preprocessing.py`.
+
+Evidencia: RED observado en los dos antes de arreglar, `pytest` **179 passed** (5 nuevos), ruff y mypy estricto limpios en 43 archivos, `@cufeo/api` 188/188, `@cufeo/domain` 86/86, base de desarrollo intacta.
+
+**Con esto las tres rutas del servicio quedan revisadas**: `domain/` (L23, 4 defectos), `sources/` (L24 y L25, 10 defectos) y `api/` más el orquestador (2 defectos). Dieciséis en total, todos reproducidos ejecutando el código antes de aceptarlos, y todos en código cuyos tests pasaban.
+
+Riesgo: item 5 (entorno y despliegue) — el middleware nuevo rechaza por una cabecera que un cliente controla, y el tope del cuerpo (`MAX_BASE64_CHARACTERS` más 64 KB de margen) tiene que seguir siendo mayor que lo que el adaptador de Node manda de verdad: el base64 del documento más el payload del QR. Hoy la API corta las subidas en 20 MB, el mismo tope, así que hay margen; si alguien sube ese tope en la API sin tocar este, el servicio empieza a responder 413 a documentos legítimos.
